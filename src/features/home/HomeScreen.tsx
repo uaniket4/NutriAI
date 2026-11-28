@@ -1,0 +1,131 @@
+import { Link, router } from 'expo-router';
+import { ArrowRight, Bell, Flame, Leaf, Sparkles } from 'lucide-react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { Screen } from '@/components/Screen';
+import { AppText, Avatar, Button, Card, Pill, ProgressBar, SectionHeading } from '@/components/ui';
+import { nutrition } from '@/mocks/dashboard';
+import { useAppStore } from '@/state/app-store';
+import { useTheme } from '@/theme/use-theme';
+import { palette } from '@/theme/palette';
+import { getMessages } from '@/i18n/translations';
+
+export function HomeScreen() {
+  const colors = useTheme();
+  const t = getMessages(useAppStore((state) => state.language));
+  const isDark = useAppStore((state) => state.theme === 'dark');
+  const remaining = nutrition.goal - nutrition.eaten;
+
+  return (
+    <Screen>
+      <View style={styles.top}>
+        <View style={styles.greeting}>
+          <AppText size={13} muted>{t.today}</AppText>
+          <AppText size={25} weight="bold" style={styles.title}>{t.greeting}</AppText>
+          <AppText muted>{t.homeIntro}</AppText>
+        </View>
+        <Link href="/profile" asChild>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open profile" style={styles.profileButton}>
+            <Avatar />
+            <View style={[styles.notification, { backgroundColor: colors.surface }]}><Bell size={16} color={colors.text} /></View>
+          </Pressable>
+        </Link>
+      </View>
+
+      <Card style={styles.nutritionCard} delay={40}>
+        <SectionHeading title={t.nutrition} action={t.seeDetails} onAction={() => router.push('/(tabs)/food')} />
+        <View style={styles.calorieLine}>
+          <View>
+            <AppText size={12} muted>{t.calories}</AppText>
+            <View style={styles.calorieAmount}><AppText size={31} weight="bold">{nutrition.eaten.toLocaleString()}</AppText><AppText size={14} muted> / {nutrition.goal.toLocaleString()}</AppText></View>
+          </View>
+          <View style={[styles.remainingBadge, { backgroundColor: colors.accentSoft }]}>
+            <AppText size={13} weight="bold">{remaining}</AppText>
+            <AppText size={10} muted>{t.remaining}</AppText>
+          </View>
+        </View>
+        <ProgressBar value={nutrition.eaten / nutrition.goal} color={palette.forest} />
+        <View style={styles.macroRow}>
+          {nutrition.macros.map((macro, index) => {
+            const label = macro.key === 'protein' ? t.protein : macro.key === 'carbs' ? t.carbs : t.fat;
+            return (
+              <View key={macro.key} style={styles.macro}>
+                <View style={styles.macroTop}><AppText size={12} muted>{label}</AppText><AppText size={12} weight="semibold">{macro.amount}</AppText></View>
+                <ProgressBar value={macro.progress} color={macro.color} />
+              </View>
+            );
+          })}
+        </View>
+      </Card>
+
+      <SectionHeading title={t.nextMeal} />
+      <Card style={styles.mealCard} delay={100}>
+        <View style={[styles.mealIcon, { backgroundColor: colors.accentSoft }]}><AppText size={24}>🥗</AppText></View>
+        <View style={styles.mealText}><AppText size={12} muted>{t.lunch}</AppText><AppText weight="semibold" style={styles.mealName}>{t.mealName}</AppText><AppText size={12} muted>~520 kcal · Protein-rich</AppText></View>
+        <ArrowRight size={18} color={colors.muted} />
+      </Card>
+
+      <SectionHeading title={t.coachTitle} />
+      <Card style={[styles.coachCard, { backgroundColor: colors.accent }]} delay={150}>
+        <View style={styles.coachTop}><View style={styles.sparkle}><Sparkles size={17} color={palette.forest} /></View><Pill selected>JUST FOR YOU</Pill></View>
+        <AppText size={17} weight="semibold" style={[styles.coachCopy, { color: isDark ? palette.forest : palette.white }]}>{t.coachText}</AppText>
+        <Link href="/(tabs)/coach" asChild>
+          <Button title={t.askCoach} icon={ArrowRight} compact variant="secondary" style={styles.coachButton} />
+        </Link>
+      </Card>
+
+      <SectionHeading title={t.activityTitle} action="View" onAction={() => router.push('/(tabs)/activity')} />
+      <Link href="/(tabs)/activity" asChild>
+        <Pressable accessibilityRole="button">
+          <Card style={styles.activityCard} delay={200}>
+            <View style={[styles.activityIcon, { backgroundColor: colors.accentSoft }]}><Flame size={18} color={colors.accent} /></View>
+            <View style={styles.activityText}><AppText weight="semibold">6,240 <AppText size={13} muted>{t.steps}</AppText></AppText><ProgressBar value={0.72} /></View>
+            <AppText size={12} weight="semibold">72%</AppText>
+          </Card>
+        </Pressable>
+      </Link>
+
+      <SectionHeading title={t.habitsTitle} />
+      <Card style={styles.habitsCard} delay={240}>
+        {t.habits.map((habit, index) => (
+          <View key={habit} style={[styles.habit, index > 0 && styles.habitBorder, index > 0 && { borderColor: colors.border }]}>
+            <View style={[styles.habitCheck, { borderColor: index === 0 ? palette.forest : colors.border, backgroundColor: index === 0 ? palette.forest : 'transparent' }]}>{index === 0 ? <Leaf size={12} color={palette.white} /> : null}</View>
+            <AppText size={14} style={index === 0 ? styles.doneText : undefined}>{habit}</AppText>
+          </View>
+        ))}
+      </Card>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 23, paddingTop: 4 },
+  greeting: { flex: 1, gap: 5 },
+  title: { letterSpacing: -0.5 },
+  profileButton: { paddingLeft: 10, paddingVertical: 5 },
+  notification: { position: 'absolute', top: 0, right: -2, borderRadius: 12, padding: 5, borderWidth: 1, borderColor: palette.ivory },
+  nutritionCard: { marginBottom: 25, padding: 20 },
+  calorieLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
+  calorieAmount: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  remainingBadge: { borderRadius: 15, paddingVertical: 9, paddingHorizontal: 13, alignItems: 'center' },
+  macroRow: { flexDirection: 'row', gap: 14, marginTop: 20 },
+  macro: { flex: 1, gap: 8 },
+  macroTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 3 },
+  mealCard: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 24 },
+  mealIcon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  mealText: { flex: 1, gap: 4 },
+  mealName: { fontSize: 15 },
+  coachCard: { marginBottom: 24, padding: 20 },
+  coachTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 13 },
+  sparkle: { width: 31, height: 31, borderRadius: 12, backgroundColor: palette.sage, alignItems: 'center', justifyContent: 'center' },
+  coachCopy: { color: palette.white, lineHeight: 24, marginBottom: 15 },
+  coachButton: { alignSelf: 'flex-start' },
+  activityCard: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 23, paddingVertical: 15 },
+  activityIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  activityText: { flex: 1, gap: 9 },
+  habitsCard: { paddingHorizontal: 17, paddingVertical: 3 },
+  habit: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  habitBorder: { borderTopWidth: StyleSheet.hairlineWidth },
+  habitCheck: { width: 21, height: 21, borderRadius: 8, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  doneText: { textDecorationLine: 'line-through', color: palette.muted },
+});
