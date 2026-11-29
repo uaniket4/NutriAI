@@ -1,0 +1,127 @@
+import { useState } from 'react';
+import { Link, Redirect, router } from 'expo-router';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+
+import { AppText, Button, Card, FormField } from '@/components/ui';
+import { Screen } from '@/components/Screen';
+import { useAuth } from '@/features/auth/AuthProvider';
+import { signInWithEmail, registerWithEmail } from '@/features/auth/auth-service';
+import { validateLogin, validateRegistration, type AuthFormErrors } from '@/features/auth/auth-validation';
+import { useAppStore } from '@/state/app-store';
+import { getMessages } from '@/i18n/translations';
+import { isSupabaseConfigured } from '@/lib/supabase';
+
+type Props = { mode: 'login' | 'register' };
+
+export function AuthenticationScreen({ mode }: Props) {
+  const { session, authLoading, profile, profileLoading, error: profileError, refreshProfile } = useAuth();
+  const language = useAppStore((state) => state.language);
+  const theme = useAppStore((state) => state.theme);
+  const t = getMessages(language);
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errors, setErrors] = useState<AuthFormErrors>({});
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmationRequired, setConfirmationRequired] = useState(false);
+
+  if (authLoading || (session && profileLoading)) {
+    return <Screen scroll={false}><View style={styles.center}><ActivityIndicator /><AppText muted>{t.auth.restoringAccount}</AppText></View></Screen>;
+  }
+  if (session && profileError) {
+    return <Screen scroll={false}><View style={styles.center}><AppText weight="semibold">{t.auth.profileLoadFailed}</AppText><AppText muted>{profileError}</AppText><Button title={t.auth.tryAgain} onPress={() => void refreshProfile()} /></View></Screen>;
+  }
+  if (session) return <Redirect href={profile ? '/(tabs)/home' : '/onboarding'} />;
+
+  const isRegister = mode === 'register';
+  const fieldError = (key: keyof AuthFormErrors) => {
+    const code = errors[key];
+    return code ? t.auth.errors[code] : undefined;
+  };
+
+  async function submit() {
+    setRequestError(null);
+    setConfirmationRequired(false);
+    const nextErrors = isRegister
+      ? validateRegistration(displayName, email, password)
+      : validateLogin(email, password);
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
+    setBusy(true);
+    try {
+      if (isRegister) {
+        const result = await registerWithEmail({
+          displayName,
+          email,
+          password,
+          language,
+          theme,
+        });
+        setConfirmationRequired(result.emailConfirmationRequired);
+      } else {
+        await signInWithEmail(email, password);
+        router.replace('/');
+      }
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : t.auth.errors.requestFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Screen>
+      <View style={styles.page}>
+        <View style={styles.header}>
+          <View style={styles.brand}><AppText size={14} weight="bold">NutriAI</AppText></View>
+          <AppText size={29} weight="bold">{isRegister ? t.auth.registerTitle : t.auth.loginTitle}</AppText>
+          <AppText muted style={styles.subtitle}>{isRegister ? t.auth.registerDescription : t.auth.loginDescription}</AppText>
+        </View>
+
+        {!isSupabaseConfigured ? (
+          <Card style={styles.notice}><AppText size={13} style={styles.noticeCopy}>{t.auth.configurationMissing}</AppText></Card>
+        ) : null}
+        {confirmationRequired ? (
+          <Card style={styles.notice}><AppText weight="semibold">{t.auth.confirmationTitle}</AppText><AppText size={13} style={styles.noticeCopy}>{t.auth.confirmationBody}</AppText><Link href="/login" asChild><Pressable accessibilityRole="button"><AppText size={13} weight="semibold">{t.auth.loginLink}</AppText></Pressable></Link></Card>
+        ) : null}
+        {requestError ? <Card style={styles.error}><AppText size={13}>{requestError}</AppText></Card> : null}
+
+        <View style={styles.form}>
+          {isRegister ? <FormField label={t.auth.displayName} value={displayName} onChangeText={setDisplayName} autoCapitalize="words" textContentType="name" error={fieldError('displayName')} /> : null}
+          <FormField label={t.auth.email} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" error={fieldError('email')} />
+          <FormField label={t.auth.password} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete={isRegister ? 'new-password' : 'password'} textContentType={isRegister ? 'newPassword' : 'password'} error={fieldError('password')} />
+          <Button
+            title={busy ? t.auth.pleaseWait : isRegister ? t.auth.createAccount : t.auth.signIn}
+            onPress={() => void submit()}
+            disabled={busy || !isSupabaseConfigured}
+            accessibilityState={{ busy, disabled: busy || !isSupabaseConfigured }}
+            style={styles.submit}
+          />
+        </View>
+
+        <View style={styles.footer}>
+          <AppText size={13} muted>{isRegister ? t.auth.existingAccount : t.auth.newHere}</AppText>
+          <Link href={isRegister ? '/login' : '/register'} asChild>
+            <Pressable accessibilityRole="link"><AppText size={13} weight="semibold">{isRegister ? t.auth.loginLink : t.auth.signUpLink}</AppText></Pressable>
+          </Link>
+        </View>
+      </View>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, paddingTop: 24 },
+  header: { gap: 9, marginBottom: 26 },
+  brand: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: '#B8D9AC', marginBottom: 12 },
+  subtitle: { lineHeight: 21 },
+  notice: { gap: 9, padding: 15, marginBottom: 18 },
+  noticeCopy: { lineHeight: 20 },
+  error: { borderColor: '#B84D45', marginBottom: 16 },
+  form: { gap: 16 },
+  submit: { marginTop: 7 },
+  footer: { marginTop: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14 },
+});

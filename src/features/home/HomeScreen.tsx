@@ -9,10 +9,12 @@ import { useAppStore } from '@/state/app-store';
 import { useTheme } from '@/theme/use-theme';
 import { palette } from '@/theme/palette';
 import { getMessages } from '@/i18n/translations';
+import { useAuth } from '@/features/auth/AuthProvider';
 
 export function HomeScreen() {
   const colors = useTheme();
   const t = getMessages(useAppStore((state) => state.language));
+  const { profile } = useAuth();
   const isDark = useAppStore((state) => state.theme === 'dark');
   const remaining = nutrition.goal - nutrition.eaten;
 
@@ -21,7 +23,7 @@ export function HomeScreen() {
       <View style={styles.top}>
         <View style={styles.greeting}>
           <AppText size={13} muted>{t.today}</AppText>
-          <AppText size={25} weight="bold" style={styles.title}>{t.greeting}</AppText>
+          <AppText size={25} weight="bold" style={styles.title}>{t.greeting.replace('{name}', profile?.display_name || t.fallbackName)}</AppText>
           <AppText muted>{t.homeIntro}</AppText>
         </View>
         <Link href="/profile" asChild>

@@ -1,3 +1,6 @@
-import { OnboardingScreen } from '@/features/onboarding/OnboardingScreen';
+import { AuthenticatedGate } from '@/components/AuthenticatedGate';
+import { ProfileForm } from '@/features/profile/ProfileForm';
 
-export default OnboardingScreen;
+export default function OnboardingRoute() {
+  return <AuthenticatedGate allowIncompleteProfile redirectCompleteProfile><ProfileForm mode="setup" /></AuthenticatedGate>;
+}

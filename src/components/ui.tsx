@@ -1,6 +1,6 @@
 import type { ComponentProps, PropsWithChildren } from 'react';
-import { Pressable, StyleSheet, Text as NativeText, View } from 'react-native';
-import type { StyleProp, TextProps, ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
+import type { StyleProp, TextInputProps, TextProps, ViewStyle } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
@@ -87,6 +87,30 @@ export function Divider() {
   return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />;
 }
 
+type FieldProps = TextInputProps & {
+  label: string;
+  error?: string;
+  containerStyle?: StyleProp<ViewStyle>;
+};
+
+export function FormField({ label, error, style, containerStyle, ...props }: FieldProps) {
+  const colors = useTheme();
+  return (
+    <View style={[styles.fieldContainer, containerStyle]}>
+      <AppText size={13} weight="semibold">{label}</AppText>
+      <TextInput
+        accessibilityLabel={label}
+        accessibilityHint={error}
+        placeholderTextColor={colors.muted}
+        selectionColor={colors.accent}
+        style={[styles.input, { backgroundColor: colors.surface, borderColor: error ? palette.danger : colors.border, color: colors.text }, style]}
+        {...props}
+      />
+      {error ? <AppText size={12} style={{ color: palette.danger }}>{error}</AppText> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: { borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, padding: 18 },
   button: { minHeight: 54, borderRadius: 17, paddingHorizontal: 20, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 },
@@ -97,4 +121,6 @@ const styles = StyleSheet.create({
   fill: { height: '100%', borderRadius: 8 },
   sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 13 },
   avatar: { backgroundColor: palette.sage, alignItems: 'center', justifyContent: 'center' },
+  fieldContainer: { gap: 7 },
+  input: { minHeight: 50, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, fontSize: 15 },
 });

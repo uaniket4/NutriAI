@@ -1,54 +1,118 @@
 # NutriAI
 
-NutriAI is an Expo and React Native foundation for an Indian-first nutrition and wellness companion. Sprint 1 is a frontend-only experience: screens use local mock data, and no account, health, or conversation data is sent to a service.
+NutriAI is an Expo and React Native application for an Indian-first nutrition and wellness companion. Sprint 2 adds Supabase accounts, profile onboarding, and account-synced language and theme preferences. Food, activity, coaching, and progress screens still contain clearly labelled Sprint 1 preview data.
 
 ## Requirements
 
 - Node.js compatible with the installed Expo SDK 58
 - npm
 - Expo Go for device previews, or Android Studio / Xcode for native simulators
+- A Supabase project for real account functionality
 
 ## Run the app
 
-```sh
+```powershell
 npm install
+Copy-Item .env.example .env
+```
+
+Set the project URL and a **publishable key** (or legacy `anon` key) in `.env`:
+
+```dotenv
+EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
+```
+
+These are public client values. Never put a Supabase `service_role` or `sb_secret_` key in this file or in the mobile app. The client rejects recognized service-role keys.
+
+Start Expo after configuring the environment:
+
+```sh
 npm run start
 ```
 
-In the Expo terminal, press `a` to open an Android emulator or `i` for the iOS simulator. You can also scan the QR code with Expo Go. iOS simulator builds require macOS and Xcode; a physical iPhone can use Expo Go.
+In the Expo terminal, press `a` to open an Android emulator or `i` for the iOS simulator. You can scan the QR code with Expo Go. Native session tokens use Expo SecureStore; web uses AsyncStorage. An app restart restores a valid saved session.
+
+## Supabase setup
+
+1. Create a Supabase project and copy its project URL and publishable key (or legacy `anon` key) into `.env`.
+2. Apply `supabase/migrations/20261129000000_profiles_and_user_preferences.sql` using the Supabase SQL Editor, or link the project with the Supabase CLI and run `supabase db push`.
+3. Keep email confirmation enabled for production. The user must confirm the signup email before signing in if confirmation is enabled.
+4. Restart Expo when environment values change. Do not commit `.env`; `.env.example` contains placeholders only.
+
+The migration creates `profiles` and `user_preferences`, adds signup triggers, and enables row-level security. Authenticated users can only read or modify rows whose `user_id` matches `auth.uid()`. The mobile app uses only the public client key; no service-role key or privileged backend is included.
+
+For local Supabase development, `supabase/config.toml` disables email confirmation to make local auth testing convenient. With the Supabase CLI installed, start the local stack and apply migrations with:
+
+```sh
+supabase start
+supabase db reset
+```
+
+Do not use the local email-confirmation setting as a production recommendation.
+
+## Authentication and profile flow
+
+- Create an account or sign in with email and password.
+- If email confirmation is enabled, confirm the email before signing in.
+- A new account receives empty profile and preference records from a database trigger.
+- Signed-in users with an incomplete profile are sent to onboarding; completed profiles continue to Home.
+- Profile details are validated on-device and constrained in PostgreSQL. Sex is not collected in onboarding.
+- Language and theme preferences are persisted locally and synchronized to the signed-in user's `user_preferences` record.
+- Signing out clears the in-memory profile and session. Account deletion and password reset are not implemented in this sprint.
 
 ## Checks
 
 ```sh
 npm run typecheck
 npm run lint
+npm test
 npx expo-doctor
 ```
 
-The manual smoke-test checklist:
+The unit tests cover profile validation, route decisions, session storage, and safe Supabase client-key configuration.
 
-1. Start at the NutriAI splash and complete Welcome → Language → Onboarding → Home.
-2. Visit all five tabs; confirm profile and the language selector open from their controls.
-3. Switch between English, Hindi, and Marathi and verify labels update.
-4. Toggle dark appearance in Profile and check that all screen backgrounds and text update.
-5. Add the sample sprouts chaat meal; send a coach message and toggle the voice preview state.
-6. Check a narrow Android device and a large iPhone layout, including system text scaling and the home indicator.
+### Optional Supabase integration tests
+
+With a local Supabase instance running, provide the local API URL and anon key in the shell environment, then run:
+
+```powershell
+$env:SUPABASE_TEST_URL = "http://127.0.0.1:54321"
+$env:SUPABASE_TEST_ANON_KEY = "YOUR_LOCAL_ANON_KEY"
+npm run test:integration
+```
+
+The integration suite exercises signup, login and invalid credentials, logout and session restoration, profile editing, preference persistence, and RLS isolation between two accounts. It uses disposable test accounts. The suite is skipped when these environment variables are absent; it does not prove a remote project's migration or policies have been applied. Do not commit test keys or `.env` files.
+
+## Manual smoke test
+
+1. Start without Supabase credentials; confirm account screens explain that real accounts need configuration.
+2. Configure Supabase, restart Expo, register a user, and complete onboarding.
+3. Confirm a completed profile opens Home, with the greeting using the saved display name.
+4. Edit profile details, change language and theme, restart the app, and verify values persist.
+5. Sign out, confirm the login screen appears, and sign in again.
+6. Attempt to access profile and tab routes while signed out; confirm the app redirects to login.
+7. Check a narrow Android device and a large iPhone layout, including system text scaling and the home indicator.
 
 ## Structure
 
 - `src/app/` — Expo Router routes and layouts
-- `src/features/` — onboarding and feature screens
-- `src/components/` — shared safe-area shell and design primitives
+- `src/features/auth/` — authentication, session state, and route decisions
+- `src/features/profile/` — profile validation, persistence, and forms
+- `src/features/preferences/` — local and account preference persistence
+- `src/lib/` — Supabase client, secure auth storage, and database types
+- `src/components/` — shared safe-area shell, route gate, and design primitives
 - `src/theme/` — brand palette and light/dark theme
 - `src/i18n/` — English, Hindi, and Marathi dictionaries
-- `src/state/` — small Zustand store for local preferences
-- `src/mocks/` — frontend-only sample nutrition and activity data
-- `src/components/FeedbackState.tsx` — reusable empty, loading, and error presentation for future data-backed flows
+- `src/state/` — Zustand store for local preferences
+- `src/mocks/` — Sprint 1 preview data for nutrition and activity
+- `supabase/migrations/` — schema, constraints, auth triggers, and RLS policies
+- `tests/` — unit and opt-in Supabase integration tests
 
-## Sprint 1 limitations
+## Scope and limitations
 
-- AI coaching, voice capture/playback, food recognition, persistence, authentication, health integrations, and payments are intentionally not implemented.
-- Meal, activity, profile, and progress details are illustrative mock data; meal additions and coach messages only live in screen memory.
-- Preferences reset when the app process is restarted. Hindi and Marathi are sample interface translations and should receive native-speaker review before release.
-- Mock screens do not simulate network loading or failure; the shared feedback component is ready for those states when real services are added.
-- Automated component tests and backend integration tests are not included yet; use the smoke-test checklist above alongside TypeScript, lint, and Expo diagnostics.
+- Food logging, nutrition calculations, AI coaching, voice capture/playback, health integrations, and payments are not implemented.
+- Meal, activity, and progress values remain preview data; meal additions and coach messages only live in screen memory.
+- Account deletion and password reset are not implemented. Provide account deletion through a verified backend workflow before collecting production health data.
+- Hindi and Marathi interface translations require native-speaker review before release.
+- Apply and verify migrations against a real Supabase project before production use. Configure production email confirmation, redirect URLs, and password policies in the Supabase dashboard.
