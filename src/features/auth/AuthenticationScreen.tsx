@@ -10,6 +10,7 @@ import { validateLogin, validateRegistration, type AuthFormErrors } from '@/feat
 import { useAppStore } from '@/state/app-store';
 import { getMessages } from '@/i18n/translations';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import { AlternativeAuthMethods } from '@/features/auth/AlternativeAuthMethods';
 
 type Props = { mode: 'login' | 'register' };
 
@@ -100,6 +101,7 @@ export function AuthenticationScreen({ mode }: Props) {
             style={styles.submit}
           />
         </View>
+        {isSupabaseConfigured ? <AlternativeAuthMethods /> : null}
 
         <View style={styles.footer}>
           <AppText size={13} muted>{isRegister ? t.auth.existingAccount : t.auth.newHere}</AppText>
@@ -122,6 +124,6 @@ const styles = StyleSheet.create({
   error: { borderColor: '#B84D45', marginBottom: 16 },
   form: { gap: 16 },
   submit: { marginTop: 7 },
-  footer: { marginTop: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  footer: { marginTop: 25, marginBottom: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14 },
 });

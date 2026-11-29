@@ -23,6 +23,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="login" />
           <Stack.Screen name="register" />
+          <Stack.Screen name="auth/callback" />
           <Stack.Screen name="language" />
           <Stack.Screen name="onboarding" />
           <Stack.Screen name="(tabs)" />

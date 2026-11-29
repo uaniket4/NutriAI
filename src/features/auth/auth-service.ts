@@ -1,6 +1,13 @@
+import { Platform } from 'react-native';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+
 import { requireSupabase } from '@/lib/supabase';
 import type { Language } from '@/i18n/language';
 import type { ThemeMode } from '@/theme/palette';
+import { parseOAuthCallback, validatePhoneNumber, validatePhoneOtp } from '@/features/auth/auth-validation';
+
+if (Platform.OS === 'web') WebBrowser.maybeCompleteAuthSession();
 
 export async function registerWithEmail(input: {
   displayName: string;
@@ -30,6 +37,76 @@ export async function signInWithEmail(email: string, password: string) {
   const { error } = await client.auth.signInWithPassword({
     email: email.trim().toLowerCase(),
     password,
+  });
+  if (error) throw error;
+}
+
+export async function signInWithOAuth(provider: 'google' | 'facebook') {
+  const client = requireSupabase();
+  const redirectTo = Linking.createURL('auth/callback');
+  const { data, error } = await client.auth.signInWithOAuth({
+    provider,
+    options: { redirectTo, skipBrowserRedirect: true },
+  });
+  if (error) throw error;
+  if (!data.url) throw new Error('The sign-in provider did not return a URL.');
+
+  const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+  if (result.type === 'success') {
+    await completeOAuthCallback(result.url);
+  } else if (result.type === 'locked') {
+    throw new Error('Another sign-in browser session is already open. Close it and try again.');
+  }
+}
+
+const callbacksInProgress = new Map<string, Promise<void>>();
+
+export function completeOAuthCallback(url: string) {
+  const existing = callbacksInProgress.get(url);
+  if (existing) return existing;
+
+  const operation = (async () => {
+    const client = requireSupabase();
+    const callback = parseOAuthCallback(url, Linking.createURL('auth/callback'));
+    const result = callback.type === 'code'
+      ? await client.auth.exchangeCodeForSession(callback.code)
+      : await client.auth.setSession({
+          access_token: callback.accessToken,
+          refresh_token: callback.refreshToken,
+        });
+    if (result.error) throw result.error;
+  })();
+
+  callbacksInProgress.set(url, operation);
+  if (callbacksInProgress.size > 10) {
+    const oldestUrl = callbacksInProgress.keys().next().value;
+    if (oldestUrl) callbacksInProgress.delete(oldestUrl);
+  }
+  void operation.catch(() => callbacksInProgress.delete(url));
+  return operation;
+}
+
+export async function sendPhoneOtp(phone: string) {
+  const normalizedPhone = phone.trim();
+  if (!validatePhoneNumber(normalizedPhone)) {
+    throw new Error('PHONE_FORMAT_INVALID');
+  }
+  const { error } = await requireSupabase().auth.signInWithOtp({ phone: normalizedPhone });
+  if (error) throw error;
+}
+
+export async function verifyPhoneOtp(phone: string, code: string) {
+  const normalizedPhone = phone.trim();
+  if (!validatePhoneNumber(normalizedPhone)) {
+    throw new Error('PHONE_FORMAT_INVALID');
+  }
+  if (!validatePhoneOtp(code)) {
+    throw new Error('PHONE_OTP_INVALID');
+  }
+  const { error } = await requireSupabase().auth.verifyOtp({
+    phone: normalizedPhone,
+    token: code.trim(),
+    type: 'sms',
   });
   if (error) throw error;
 }

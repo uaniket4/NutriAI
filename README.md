@@ -59,7 +59,21 @@ Do not use the local email-confirmation setting as a production recommendation.
 - Signed-in users with an incomplete profile are sent to onboarding; completed profiles continue to Home.
 - Profile details are validated on-device and constrained in PostgreSQL. Sex is not collected in onboarding.
 - Language and theme preferences are persisted locally and synchronized to the signed-in user's `user_preferences` record.
+- Google and Facebook use Supabase OAuth with an app deep-link callback. Phone login sends and verifies an SMS OTP.
 - Signing out clears the in-memory profile and session. Account deletion and password reset are not implemented in this sprint.
+
+### Enable Google, Facebook, and phone login
+
+The app's provider buttons require configuration in Supabase and the provider consoles. These settings are not embedded in the app.
+
+1. In **Supabase Dashboard → Authentication → URL Configuration**, add `nutriai://auth/callback` to the allowed **Redirect URLs**. For local web testing, add the callback URL shown by Expo (for example `http://localhost:8081/auth/callback`). Add the production web callback when hosting. The app scheme `nutriai` is already set in `app.json`.
+2. In **Authentication → Providers → Google**, enable Google and add the OAuth client ID and client secret from Google Cloud. In the Google Cloud web OAuth client, set the authorized redirect URI to `https://mprmnvupuksgtgmiifdl.supabase.co/auth/v1/callback`.
+3. In **Authentication → Providers → Facebook**, enable Facebook and enter the App ID and App Secret from Meta for Developers. In Meta's Facebook Login settings, add the same Supabase callback URL as a valid OAuth redirect URI.
+4. In **Authentication → Providers → Phone**, enable phone sign-in and configure an SMS sender (such as Twilio), its credentials, and the SMS template. Set the OTP expiry and rate limits. SMS delivery may incur charges.
+5. Review Supabase CAPTCHA and rate-limit settings, then use provider development credentials and test phone numbers to verify the flows.
+6. Restart Expo. Native OAuth callbacks require a development or production build for a stable `nutriai://` scheme; Expo Go callback URLs are not stable for release use.
+
+Phone numbers must be entered in international E.164 format (for example `+919876543210`). Supabase must be configured to send the six-digit SMS code. A first-time phone user completes the same profile onboarding after verification.
 
 ## Checks
 
@@ -70,7 +84,7 @@ npm test
 npx expo-doctor
 ```
 
-The unit tests cover profile validation, route decisions, session storage, and safe Supabase client-key configuration.
+The unit tests cover profile validation, route decisions, session storage, OAuth callback parsing, phone number/OTP validation, and safe Supabase client-key configuration.
 
 ### Optional Supabase integration tests
 
