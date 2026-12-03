@@ -39,6 +39,10 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# local Android build artifacts
+*.apk
+NutriAI-android-*.png
+
 # generated native folders
 /ios
 /android

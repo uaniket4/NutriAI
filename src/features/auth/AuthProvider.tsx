@@ -1,6 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 
 import { useAppStore } from '@/state/app-store';
 import { fetchProfile, type UserProfile } from '@/features/profile/profile-service';
@@ -77,13 +77,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setSessionLoading(false);
     });
 
-    const appStateSubscription = Platform.OS === 'web'
-      ? null
-      : AppState.addEventListener('change', (state) => {
-          if (state === 'active') void client.auth.startAutoRefresh();
-          else client.auth.stopAutoRefresh();
-        });
-    if (Platform.OS !== 'web' && AppState.currentState === 'active') {
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void client.auth.startAutoRefresh();
+      else client.auth.stopAutoRefresh();
+    });
+    if (AppState.currentState === 'active') {
       void client.auth.startAutoRefresh();
     }
 
@@ -91,7 +89,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       active = false;
       subscription.unsubscribe();
       appStateSubscription?.remove();
-      if (Platform.OS !== 'web') client.auth.stopAutoRefresh();
+      client.auth.stopAutoRefresh();
     };
   }, [preferencesHydrated, retryVersion]);
 

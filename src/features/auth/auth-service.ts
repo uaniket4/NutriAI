@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -6,8 +5,6 @@ import { requireSupabase } from '@/lib/supabase';
 import type { Language } from '@/i18n/language';
 import type { ThemeMode } from '@/theme/palette';
 import { parseOAuthCallback, validatePhoneNumber, validatePhoneOtp } from '@/features/auth/auth-validation';
-
-if (Platform.OS === 'web') WebBrowser.maybeCompleteAuthSession();
 
 export async function registerWithEmail(input: {
   displayName: string;

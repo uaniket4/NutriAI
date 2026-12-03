@@ -2,15 +2,21 @@
   "expo": {
     "name": "NutriAI",
     "slug": "nutriai",
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "nutriai",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.nutriai.app"
     },
     "android": {
+      "package": "com.nutriai.app",
       "adaptiveIcon": {
         "backgroundColor": "#F3F0E7",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -18,11 +24,6 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
-    },
-    "web": {
-      "bundler": "metro",
-      "output": "server",
-      "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
       [
