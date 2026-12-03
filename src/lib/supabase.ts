@@ -1,19 +1,15 @@
 import 'react-native-url-polyfill/auto';
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 
 import type { Database } from '@/lib/database.types';
-import { createAuthStorage, createBrowserAuthStorage } from '@/lib/auth-storage';
+import { createAuthStorage } from '@/lib/auth-storage';
 import { isPublishableSupabaseKey, isSupabaseUrl } from '@/lib/supabase-config';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
-const authStorage = Platform.OS === 'web'
-  ? createBrowserAuthStorage()
-  : createAuthStorage(SecureStore, AsyncStorage, 'native');
+const authStorage = createAuthStorage(SecureStore);
 
 export const isSupabaseConfigured = isSupabaseUrl(supabaseUrl) && isPublishableSupabaseKey(supabaseAnonKey);
 

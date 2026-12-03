@@ -6,7 +6,7 @@ NutriAI is an Expo and React Native application for an Indian-first nutrition an
 
 - Node.js compatible with the installed Expo SDK 58
 - npm
-- Expo Go for device previews, or Android Studio / Xcode for native simulators
+- Expo Go for previews; Android Studio for Android emulators/builds; Xcode on macOS for iOS simulators/builds
 - A Supabase project for real account functionality
 
 ## Run the app
@@ -25,13 +25,27 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
 
 These are public client values. Never put a Supabase `service_role` or `sb_secret_` key in this file or in the mobile app. The client rejects recognized service-role keys.
 
-Start Expo after configuring the environment:
+Start the mobile app after configuring the environment:
 
 ```sh
 npm run start
 ```
 
-In the Expo terminal, press `a` to open an Android emulator or `i` for the iOS simulator. You can scan the QR code with Expo Go. Native session tokens use Expo SecureStore; web uses AsyncStorage. An app restart restores a valid saved session.
+In the Expo terminal, press `a` for an Android emulator or `i` for the iOS simulator. You can scan the QR code with Expo Go for development previews. For a native development build, run `npx expo run:android` or `npx expo run:ios` (the iOS command requires macOS and Xcode). Native session tokens use Expo SecureStore. An app restart restores a valid saved session. The app is configured for Android and iOS only; there is no web target.
+
+The Android application ID is `com.nutriai.app` and the iOS bundle identifier is `com.nutriai.app`. These are permanent identifiers; choose identifiers owned by the publisher before store release and do not change them after publication.
+
+## Android build and emulator
+
+On Windows, the Android SDK must be available at `C:\Users\NAME\AppData\Local\Android\Sdk` or configured through `ANDROID_HOME`/`ANDROID_SDK_ROOT`. Build and install a development APK with:
+
+```powershell
+$env:ANDROID_HOME="C:\Users\NAME\AppData\Local\Android\Sdk"
+$env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
+npx expo run:android
+```
+
+Start a configured emulator from Android Studio or use `emulator -avd <AVD_NAME>`. Start Metro in another terminal with `npm run start`, set `adb reverse tcp:8081 tcp:8081`, and launch the app. For Windows projects longer than 260 characters, Gradle and CMake may require building from a short path such as `C:\N`; enable Windows long-path support when possible.
 
 ## Supabase setup
 
@@ -66,7 +80,7 @@ Do not use the local email-confirmation setting as a production recommendation.
 
 The app's provider buttons require configuration in Supabase and the provider consoles. These settings are not embedded in the app.
 
-1. In **Supabase Dashboard → Authentication → URL Configuration**, add `nutriai://auth/callback` to the allowed **Redirect URLs**. For local web testing, add the callback URL shown by Expo (for example `http://localhost:8081/auth/callback`). Add the production web callback when hosting. The app scheme `nutriai` is already set in `app.json`.
+1. In **Supabase Dashboard → Authentication → URL Configuration**, add `nutriai://auth/callback` to the allowed **Redirect URLs**. The app scheme `nutriai` is already set in `app.json`.
 2. In **Authentication → Providers → Google**, enable Google and add the OAuth client ID and client secret from Google Cloud. In the Google Cloud web OAuth client, set the authorized redirect URI to `https://mprmnvupuksgtgmiifdl.supabase.co/auth/v1/callback`.
 3. In **Authentication → Providers → Facebook**, enable Facebook and enter the App ID and App Secret from Meta for Developers. In Meta's Facebook Login settings, add the same Supabase callback URL as a valid OAuth redirect URI.
 4. In **Authentication → Providers → Phone**, enable phone sign-in and configure an SMS sender (such as Twilio), its credentials, and the SMS template. Set the OTP expiry and rate limits. SMS delivery may incur charges.
@@ -84,7 +98,7 @@ npm test
 npx expo-doctor
 ```
 
-The unit tests cover profile validation, route decisions, session storage, OAuth callback parsing, phone number/OTP validation, and safe Supabase client-key configuration.
+The unit tests cover profile validation, route decisions, session storage, OAuth callback parsing, phone number/OTP validation, and safe Supabase client-key configuration. Verify final OAuth redirects in Android and iOS development builds.
 
 ### Optional Supabase integration tests
 

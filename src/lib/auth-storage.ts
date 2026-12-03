@@ -1,30 +1,10 @@
 const CHUNK_SIZE = 450;
 
-type KeyValueStorage = {
-  getItem: (key: string) => Promise<string | null>;
-  setItem: (key: string, value: string) => Promise<void>;
-  removeItem: (key: string) => Promise<void>;
-};
-
 type SecureStorage = {
   getItemAsync: (key: string) => Promise<string | null>;
   setItemAsync: (key: string, value: string) => Promise<void>;
   deleteItemAsync: (key: string) => Promise<void>;
 };
-
-export function createBrowserAuthStorage(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null = typeof window === 'undefined' ? null : window.localStorage): KeyValueStorage {
-  return {
-    async getItem(key) {
-      return storage?.getItem(key) ?? null;
-    },
-    async setItem(key, value) {
-      storage?.setItem(key, value);
-    },
-    async removeItem(key) {
-      storage?.removeItem(key);
-    },
-  };
-}
 
 function splitIntoChunks(value: string) {
   const chunks: string[] = [];
@@ -42,11 +22,11 @@ function splitIntoChunks(value: string) {
 
 export function createAuthStorage(
   secureStore: SecureStorage,
-  webStorage: KeyValueStorage,
-  platform: 'native' | 'web',
-): KeyValueStorage {
-  if (platform === 'web') return webStorage;
-
+): {
+  getItem: (key: string) => Promise<string | null>;
+  setItem: (key: string, value: string) => Promise<void>;
+  removeItem: (key: string) => Promise<void>;
+} {
   return {
     async getItem(key) {
       const manifestValue = await secureStore.getItemAsync(`${key}.manifest`);
