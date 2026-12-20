@@ -1,5 +1,5 @@
 import type { PropsWithChildren, ReactNode } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme/use-theme';
@@ -17,18 +17,26 @@ export function Screen({ children, header, scroll = true, bottomInset = false }:
       edges={bottomInset ? ['top', 'bottom'] : ['top']}
       style={[styles.safe, { backgroundColor: colors.background }]}
     >
-      {header}
-      {scroll ? (
-        <ScrollView
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.inner}>{children}</View>
-        </ScrollView>
-      ) : (
-        <View style={[styles.inner, styles.fill]}>{children}</View>
-      )}
+      {/* Edge-to-edge disables Android's adjustResize, so the keyboard
+          overlaps bottom-anchored content (e.g. the coach composer).
+          Shrink the content area by the IME height instead. */}
+      <KeyboardAvoidingView
+        style={styles.fill}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        {header}
+        {scroll ? (
+          <ScrollView
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.inner}>{children}</View>
+          </ScrollView>
+        ) : (
+          <View style={[styles.inner, styles.fill]}>{children}</View>
+        )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
