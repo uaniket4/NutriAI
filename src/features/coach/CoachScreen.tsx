@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { ArrowLeft, Mic, Plus, Send, Sparkles, Trash2, Volume2 } from 'lucide-react-native';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Alert, AppState, ScrollView, StyleSheet, TextInput, View, type ScrollViewInstance } from 'react-native';
 
 import { AppText, ScalePressable } from '@/components/ui';
 import { Screen } from '@/components/Screen';
@@ -37,6 +37,7 @@ export function CoachScreen() {
   const removeConversation = useCoachStore((state) => state.removeConversation);
   const send = useCoachStore((state) => state.send);
   const retry = useCoachStore((state) => state.retry);
+  const refreshMessages = useCoachStore((state) => state.refreshMessages);
 
   const [value, setValue] = useState('');
   const [listening, setListening] = useState(false);
@@ -48,6 +49,17 @@ export function CoachScreen() {
       void loadConversations();
     }, [loadConversations]),
   );
+
+  // Refresh on foreground: polling timers may be throttled while backgrounded.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void refreshMessages();
+        void loadConversations();
+      }
+    });
+    return () => subscription.remove();
+  }, [refreshMessages, loadConversations]);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });

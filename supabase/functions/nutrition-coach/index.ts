@@ -20,8 +20,10 @@ const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_MESSAGE_CHARS = 1_000;
 const MAX_TITLE_CHARS = 120;
 const MAX_MODEL_OUTPUT_CHARS = 8_000;
-const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
-const PROVIDER_TIMEOUT_MS = 60_000;
+// Staging-configurable via secrets; sane defaults when unset.
+const MODEL = Deno.env.get('COACH_MODEL') ?? '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const PROVIDER_TIMEOUT_MS = Number(Deno.env.get('COACH_PROVIDER_TIMEOUT_MS')) || 60_000;
+const DAILY_INFERENCE_LIMIT = Number(Deno.env.get('COACH_DAILY_LIMIT')) || 50;
 const HISTORY_FETCH_LIMIT = 12;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const corsHeaders = {
@@ -39,7 +41,8 @@ type EdgeErrorCode =
   | 'NOT_FOUND'
   | 'PROCESSING'
   | 'PROVIDER_UNAVAILABLE'
-  | 'PERSISTENCE_FAILED';
+  | 'PERSISTENCE_FAILED'
+  | 'RATE_LIMITED';
 
 class EdgeRequestError extends Error {
   constructor(
@@ -374,13 +377,94 @@ function rpcError(error: { code?: string; message?: string }, fallback: string):
   return new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', fallback);
 }
 
+type UsageStatus =
+  | 'completed'
+  | 'provider_timeout'
+  | 'provider_error'
+  | 'persist_failed'
+  | 'rate_limited'
+  | 'duplicate_processing'
+  | 'replay';
+
+// Telemetry is best-effort: a logging failure must never break chat.
+async function recordCoachUsage(
+  serviceClient: ServiceClient,
+  event: {
+    userId: string;
+    conversationId?: string | null;
+    messageId?: string | null;
+    status: UsageStatus;
+    latencyMs?: number | null;
+    errorCategory?: string | null;
+  },
+): Promise<void> {
+  try {
+    const { error } = await serviceClient.rpc('record_coach_usage', {
+      p_user_id: event.userId,
+      p_conversation_id: event.conversationId ?? null,
+      p_message_id: event.messageId ?? null,
+      p_model: MODEL,
+      p_status: event.status,
+      p_latency_ms: event.latencyMs ?? null,
+      p_error_category: event.errorCategory ?? null,
+    });
+    if (error) {
+      console.error(JSON.stringify({ event: 'nutrition_coach.usage_record_failed', error: error.message }));
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'nutrition_coach.usage_record_failed', error: String(error) }));
+  }
+}
+
+function providerErrorCategory(error: unknown): 'provider_timeout' | 'provider_error' {
+  return error instanceof EdgeRequestError && error.status === 504
+    ? 'provider_timeout'
+    : 'provider_error';
+}
+
 async function handleStatelessChat(
   userClient: ServiceClient,
+  serviceClient: ServiceClient | null,
   userId: string,
   input: { message: string; language: CoachLanguage },
   accountId: string,
   apiToken: string,
 ): Promise<Response> {
+  if (serviceClient) {
+    const reservation = await reserveInference(serviceClient, userId);
+    if (reservation === 'limit') {
+      await recordCoachUsage(serviceClient, { userId, status: 'rate_limited' });
+      throw new EdgeRequestError(429, 'RATE_LIMITED', 'Daily coach limit reached. Try again tomorrow.');
+    }
+    const startedAt = Date.now();
+    try {
+      const today = todayUtc();
+      const { profile, items, catalogueFoods } = await loadCoachData(userClient, userId, today, input.language);
+      const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
+      const reply = await generateCoachReply(
+        buildCoachSystemPrompt(input.language),
+        buildCoachUserPrompt(context, input.message),
+        accountId,
+        apiToken,
+      );
+      await recordCoachUsage(serviceClient, {
+        userId,
+        status: 'completed',
+        latencyMs: Date.now() - startedAt,
+      });
+      console.log(JSON.stringify({ event: 'nutrition_coach.reply', userId, language: input.language, daysLogged: context.daysLogged }));
+      return jsonResponse({ reply }, 200);
+    } catch (error) {
+      await recordCoachUsage(serviceClient, {
+        userId,
+        status: providerErrorCategory(error),
+        latencyMs: Date.now() - startedAt,
+        errorCategory: error instanceof EdgeRequestError ? error.code : 'UNKNOWN',
+      });
+      throw error;
+    }
+  }
+
   const today = todayUtc();
   const { profile, items, catalogueFoods } = await loadCoachData(userClient, userId, today, input.language);
   const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
@@ -392,6 +476,26 @@ async function handleStatelessChat(
   );
   console.log(JSON.stringify({ event: 'nutrition_coach.reply', userId, language: input.language, daysLogged: context.daysLogged }));
   return jsonResponse({ reply }, 200);
+}
+
+async function reserveInference(
+  serviceClient: ServiceClient,
+  userId: string,
+): Promise<'reserved' | 'limit' | 'unavailable'> {
+  try {
+    const { data, error } = await serviceClient.rpc('reserve_coach_inference', {
+      p_user_id: userId,
+      p_limit: DAILY_INFERENCE_LIMIT,
+    });
+    if (error) {
+      console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, error: error.message }));
+      return 'unavailable';
+    }
+    return data === 'reserved' ? 'reserved' : 'limit';
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, error: String(error) }));
+    return 'unavailable';
+  }
 }
 
 type CoachMessageRow = {
@@ -406,19 +510,15 @@ type CoachMessageRow = {
 
 async function handlePersistentSend(
   userClient: ServiceClient,
-  serviceRoleKey: string | undefined,
-  supabaseUrl: string,
+  serviceClient: ServiceClient | null,
   userId: string,
   input: { conversationId: string; clientMessageId: string; message: string; language: CoachLanguage },
   accountId: string,
   apiToken: string,
 ): Promise<Response> {
-  if (!serviceRoleKey) {
+  if (!serviceClient) {
     throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'The coach is not configured.');
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
 
   // 1-2. Persist the user message idempotently (ownership enforced by RPC).
   const { data: sendRows, error: sendError } = await userClient.rpc('send_coach_message', {
@@ -446,11 +546,23 @@ async function handlePersistentSend(
   const claimStatus = claim?.claim_status as string | undefined;
 
   if (claimStatus === 'completed') {
+    await recordCoachUsage(serviceClient, {
+      userId,
+      conversationId: input.conversationId,
+      messageId,
+      status: 'replay',
+    });
     return jsonResponse({ status: 'completed', reply: claim?.reply ?? '', message_id: messageId }, 200);
   }
   if (claimStatus === 'processing' || claimStatus === 'pending') {
     // Another invocation owns the claim: never trigger a second inference.
     // The client polls messages for the outcome.
+    await recordCoachUsage(serviceClient, {
+      userId,
+      conversationId: input.conversationId,
+      messageId,
+      status: 'duplicate_processing',
+    });
     return jsonResponse({ status: 'processing', message_id: messageId }, 200);
   }
   if (claimStatus === 'failed') {
@@ -461,7 +573,22 @@ async function handlePersistentSend(
     throw new EdgeRequestError(404, 'NOT_FOUND', 'Message not found.');
   }
 
+  // Daily inference quota: only reached on a fresh 'accepted' claim, so
+  // replays and duplicate-processing requests never consume quota.
+  const reservation = await reserveInference(serviceClient, userId);
+  if (reservation === 'limit') {
+    await serviceClient.rpc('fail_coach_message', { p_message_id: messageId, p_user_id: userId });
+    await recordCoachUsage(serviceClient, {
+      userId,
+      conversationId: input.conversationId,
+      messageId,
+      status: 'rate_limited',
+    });
+    throw new EdgeRequestError(429, 'RATE_LIMITED', 'Daily coach limit reached. Try again tomorrow.');
+  }
+
   // 8-11. Rebuild authoritative nutrition context + bounded history, infer.
+  const inferenceStartedAt = Date.now();
   let reply: string;
   try {
     const today = todayUtc();
@@ -477,6 +604,14 @@ async function handlePersistentSend(
       apiToken,
     );
   } catch (error) {
+    await recordCoachUsage(serviceClient, {
+      userId,
+      conversationId: input.conversationId,
+      messageId,
+      status: providerErrorCategory(error),
+      latencyMs: Date.now() - inferenceStartedAt,
+      errorCategory: error instanceof EdgeRequestError ? error.code : 'UNKNOWN',
+    });
     const failResult = await serviceClient.rpc('fail_coach_message', {
       p_message_id: messageId,
       p_user_id: userId,
@@ -503,9 +638,23 @@ async function handlePersistentSend(
       status: doneStatus ?? 'error',
       error: doneError?.message ?? null,
     }));
+    await recordCoachUsage(serviceClient, {
+      userId,
+      conversationId: input.conversationId,
+      messageId,
+      status: 'persist_failed',
+      latencyMs: Date.now() - inferenceStartedAt,
+    });
     throw new EdgeRequestError(503, 'PERSISTENCE_FAILED', 'The coach answered but could not save the reply. Please retry.');
   }
 
+  await recordCoachUsage(serviceClient, {
+    userId,
+    conversationId: input.conversationId,
+    messageId,
+    status: 'completed',
+    latencyMs: Date.now() - inferenceStartedAt,
+  });
   console.log(JSON.stringify({
     event: 'nutrition_coach.persistent_reply',
     userId,
@@ -570,6 +719,11 @@ Deno.serve(async (request: Request) => {
 
     const input = parseCoachRequest(await readJsonBody(request));
     const userId = userData.user.id;
+    const serviceClient = serviceRoleKey
+      ? createClient(supabaseUrl, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      })
+      : null;
 
     switch (input.action) {
       case 'list': {
@@ -600,12 +754,18 @@ Deno.serve(async (request: Request) => {
         return jsonResponse({ deleted: data === true }, 200);
       }
       case 'chat':
-        return await handleStatelessChat(supabase, userId, input, cloudflareAccountId, cloudflareApiToken);
+        return await handleStatelessChat(
+          supabase,
+          serviceClient,
+          userId,
+          input,
+          cloudflareAccountId,
+          cloudflareApiToken,
+        );
       case 'send':
         return await handlePersistentSend(
           supabase,
-          serviceRoleKey,
-          supabaseUrl,
+          serviceClient,
           userId,
           input,
           cloudflareAccountId,

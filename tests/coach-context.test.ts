@@ -234,4 +234,48 @@ describe('nutrition-coach edge function (static assertions)', () => {
     expect(edgeSource).toContain("claimStatus === 'completed'");
     expect(edgeSource).toContain("claimStatus === 'processing'");
   });
+
+  it('enforces the daily inference quota only after an accepted claim', () => {
+    const guardIdx = edgeSource.indexOf("claimStatus !== 'accepted'");
+    const sendBody = edgeSource.slice(edgeSource.indexOf('async function handlePersistentSend'));
+    const reserveIdx = sendBody.indexOf('reserveInference(serviceClient, userId)');
+    const inferenceIdx = sendBody.indexOf('generateCoachReply(');
+    expect(reserveIdx).toBeGreaterThan(-1);
+    expect(reserveIdx).toBeGreaterThan(sendBody.indexOf("claimStatus !== 'accepted'"));
+    expect(reserveIdx).toBeLessThan(inferenceIdx);
+    expect(edgeSource).toContain("p_limit: DAILY_INFERENCE_LIMIT");
+    expect(edgeSource).toContain("'RATE_LIMITED'");
+    expect(edgeSource).toContain('COACH_DAILY_LIMIT');
+  });
+
+  it('records usage events for every outcome without storing content', () => {
+    for (const status of [
+      'completed',
+      'provider_timeout',
+      'provider_error',
+      'persist_failed',
+      'rate_limited',
+      'duplicate_processing',
+      'replay',
+    ]) {
+      expect(edgeSource).toContain(`'${status}'`);
+    }
+    expect(edgeSource).toContain('status: providerErrorCategory(error)');
+    // Telemetry RPC must never receive prompts or message content.
+    const recordCall = edgeSource.slice(
+      edgeSource.indexOf("serviceClient.rpc('record_coach_usage'"),
+      edgeSource.indexOf('});', edgeSource.indexOf("serviceClient.rpc('record_coach_usage'")),
+    );
+    expect(recordCall).not.toContain('content');
+    expect(recordCall).not.toContain('prompt');
+    expect(recordCall).not.toContain('message:');
+    // Best-effort: recording is wrapped so failures cannot break chat.
+    expect(edgeSource).toContain('usage_record_failed');
+  });
+
+  it('supports staging-only failure injection via env overrides', () => {
+    expect(edgeSource).toContain("Deno.env.get('COACH_MODEL')");
+    expect(edgeSource).toContain("Deno.env.get('COACH_PROVIDER_TIMEOUT_MS')");
+    expect(edgeSource).toContain("Deno.env.get('COACH_DAILY_LIMIT')");
+  });
 });

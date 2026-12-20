@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import * as Crypto from 'expo-crypto';
 
 import type { FoodLanguage } from '@/lib/database.types';
+import { getMessages as getCoachMessages } from '@/i18n/translations';
 import {
   CoachError,
   createConversation,
@@ -75,6 +76,19 @@ export const useCoachStore = create<CoachState>()((set, get) => {
     }
   }
 
+  // After loading messages, resume polling if the latest user message is
+  // still in flight (e.g. app restarted or re-opened mid-inference).
+  function resumePollingIfNeeded(conversationId: string, token: number) {
+    const inFlight = [...get().messages].reverse().find(
+      (message) => message.role === 'user'
+        && (message.status === 'pending' || message.status === 'processing')
+        && !message.id.startsWith('local-'),
+    );
+    if (inFlight) {
+      pollForReply(conversationId, inFlight.id, token, Date.now() + POLL_TIMEOUT_MS);
+    }
+  }
+
   function pollForReply(conversationId: string, userMessageId: string, token: number, deadline: number) {
     stopPolling();
     const tick = async () => {
@@ -103,7 +117,32 @@ export const useCoachStore = create<CoachState>()((set, get) => {
       } catch {
         // transient poll failure: keep polling until deadline
       }
-      if (Date.now() > deadline) return;
+      if (Date.now() > deadline) {
+        // Final settle: if the message is still in flight, surface it as
+        // failed so the composer unblocks and the user can retry (the retry
+        // reuses the same client_message_id and is idempotent server-side).
+        try {
+          const rows = await getMessages(conversationId);
+          if (token !== selectionToken || get().activeConversationId !== conversationId) return;
+          const ui = rows.map(toUiMessage);
+          const userRow = rows.find((row) => row.id === userMessageId);
+          const replied = rows.some(
+            (row) => row.role === 'assistant'
+              && row.status === 'completed'
+              && row.response_to_message_id === userMessageId,
+          );
+          const stuck = !replied && userRow
+            && (userRow.status === 'pending' || userRow.status === 'processing');
+          set({
+            messages: stuck
+              ? ui.map((message) => (message.id === userMessageId ? { ...message, status: 'failed' as const } : message))
+              : ui,
+          });
+        } catch {
+          // keep current state; user can still retry manually
+        }
+        return;
+      }
       pollTimer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
     };
     pollTimer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
@@ -162,7 +201,9 @@ export const useCoachStore = create<CoachState>()((set, get) => {
         messages: state.messages.map((message) => (
           message.clientMessageId === clientMessageId ? { ...message, status: 'failed' as const } : message
         )),
-        sendError: error instanceof CoachError ? error.message : 'The coach could not answer right now.',
+        sendError: error instanceof CoachError
+          ? (error.code === 'RATE_LIMITED' ? getCoachMessages(language).coachRateLimited : error.message)
+          : 'The coach could not answer right now.',
       }));
     }
   }
@@ -203,6 +244,7 @@ export const useCoachStore = create<CoachState>()((set, get) => {
       set({ activeConversationId: conversationId, messages: [], messagesLoading: conversationId !== null, sendError: null });
       if (conversationId) {
         await refreshMessagesFor(conversationId, token);
+        resumePollingIfNeeded(conversationId, token);
       }
     },
 
@@ -234,7 +276,10 @@ export const useCoachStore = create<CoachState>()((set, get) => {
 
     refreshMessages: async () => {
       const conversationId = get().activeConversationId;
-      if (conversationId) await refreshMessagesFor(conversationId, selectionToken);
+      if (!conversationId) return;
+      const token = selectionToken;
+      await refreshMessagesFor(conversationId, token);
+      resumePollingIfNeeded(conversationId, token);
     },
   };
 });

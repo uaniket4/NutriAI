@@ -8,6 +8,7 @@ export type CoachErrorCode =
   | 'PROCESSING'
   | 'PROVIDER_UNAVAILABLE'
   | 'PERSISTENCE_FAILED'
+  | 'RATE_LIMITED'
   | 'UNKNOWN';
 
 export class CoachError extends Error {
@@ -77,6 +78,9 @@ async function toCoachError(error: InvokeError): Promise<CoachError> {
     if (response.status === 401) {
       return new CoachError('Sign in before using the coach.', 'UNAUTHORIZED');
     }
+    if (response.status === 429) {
+      return new CoachError('Daily coach limit reached. Try again tomorrow.', 'RATE_LIMITED');
+    }
     if (response.status === 404) {
       return new CoachError('Conversation not found.', 'NOT_FOUND');
     }
@@ -96,6 +100,7 @@ function parseCoachErrorCode(value: string): CoachErrorCode {
     || value === 'PROCESSING'
     || value === 'PROVIDER_UNAVAILABLE'
     || value === 'PERSISTENCE_FAILED'
+    || value === 'RATE_LIMITED'
   ) {
     return value;
   }
