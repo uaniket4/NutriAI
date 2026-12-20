@@ -7,6 +7,12 @@ schemas = ["public", "graphql_public"]
 extra_search_path = ["public", "extensions"]
 max_rows = 1000
 
+[functions.recognize-food]
+verify_jwt = true
+
+[functions.nutrition-coach]
+verify_jwt = true
+
 [db]
 port = 54322
 major_version = 17
@@ -18,7 +24,11 @@ port = 54323
 [auth]
 enabled = true
 site_url = "http://localhost:8081"
-additional_redirect_urls = ["http://localhost:8081"]
+additional_redirect_urls = [
+  "http://localhost:8081",
+  "nutriai://auth/callback",
+  "nutriai://auth/reset-password"
+]
 
 [auth.email]
 enable_signup = true
