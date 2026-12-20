@@ -36,6 +36,6 @@ export function Screen({ children, header, scroll = true, bottomInset = false }:
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: { flexGrow: 1 },
-  inner: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 30 },
+  inner: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 20, paddingBottom: 32 },
   fill: { flex: 1 },
 });
