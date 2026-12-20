@@ -384,7 +384,8 @@ type UsageStatus =
   | 'persist_failed'
   | 'rate_limited'
   | 'duplicate_processing'
-  | 'replay';
+  | 'replay'
+  | 'quota_unavailable';
 
 // Telemetry is best-effort: a logging failure must never break chat.
 async function recordCoachUsage(
@@ -436,6 +437,10 @@ async function handleStatelessChat(
       await recordCoachUsage(serviceClient, { userId, status: 'rate_limited' });
       throw new EdgeRequestError(429, 'RATE_LIMITED', 'Daily coach limit reached. Try again tomorrow.');
     }
+    if (reservation === 'unavailable') {
+      await recordCoachUsage(serviceClient, { userId, status: 'quota_unavailable' });
+      throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'The coach is temporarily unavailable. Please try again.');
+    }
     const startedAt = Date.now();
     try {
       const today = todayUtc();
@@ -478,24 +483,36 @@ async function handleStatelessChat(
   return jsonResponse({ reply }, 200);
 }
 
+// Quota enforcement is fail-closed: only an explicit 'reserved' result permits
+// inference. RPC errors, timeouts and malformed responses are retried once
+// (bounded) and then deny the request — an infrastructure outage must never
+// silently disable the daily limit.
 async function reserveInference(
   serviceClient: ServiceClient,
   userId: string,
 ): Promise<'reserved' | 'limit' | 'unavailable'> {
-  try {
-    const { data, error } = await serviceClient.rpc('reserve_coach_inference', {
-      p_user_id: userId,
-      p_limit: DAILY_INFERENCE_LIMIT,
-    });
-    if (error) {
-      console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, error: error.message }));
-      return 'unavailable';
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const { data, error } = await serviceClient.rpc('reserve_coach_inference', {
+        p_user_id: userId,
+        p_limit: DAILY_INFERENCE_LIMIT,
+      });
+      if (error) {
+        console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, attempt, error: error.message }));
+      } else if (data === 'reserved' || data === 'limit') {
+        return data;
+      } else {
+        console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, attempt, error: `unexpected_result:${String(data)}` }));
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, attempt, error: String(error) }));
     }
-    return data === 'reserved' ? 'reserved' : 'limit';
-  } catch (error) {
-    console.error(JSON.stringify({ event: 'nutrition_coach.quota_failed', userId, error: String(error) }));
-    return 'unavailable';
+    if (attempt < maxAttempts) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   }
+  return 'unavailable';
 }
 
 type CoachMessageRow = {
@@ -585,6 +602,19 @@ async function handlePersistentSend(
       status: 'rate_limited',
     });
     throw new EdgeRequestError(429, 'RATE_LIMITED', 'Daily coach limit reached. Try again tomorrow.');
+  }
+  if (reservation === 'unavailable') {
+    // Fail closed: no inference without a successful reservation. Mark the
+    // message failed (best-effort) so the client can retry the same
+    // client_message_id once quota infrastructure recovers.
+    await serviceClient.rpc('fail_coach_message', { p_message_id: messageId, p_user_id: userId });
+    await recordCoachUsage(serviceClient, {
+      userId,
+      conversationId: input.conversationId,
+      messageId,
+      status: 'quota_unavailable',
+    });
+    throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'The coach is temporarily unavailable. Please try again.');
   }
 
   // 8-11. Rebuild authoritative nutrition context + bounded history, infer.
