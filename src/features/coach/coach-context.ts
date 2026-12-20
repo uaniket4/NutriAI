@@ -239,3 +239,36 @@ export function buildCoachUserPrompt(context: CoachContext, question: string): s
     `Context JSON: ${JSON.stringify(context)}`,
   ].join('\n');
 }
+
+export type CoachHistoryMessage = {
+  role: 'user' | 'assistant';
+  content: string;
+};
+
+export const COACH_HISTORY_LIMIT = 10;
+export const COACH_HISTORY_MAX_CHARS = 2_000;
+
+// Builds the prompt for a persistent conversation. The JSON context block is
+// always rebuilt from authoritative database rows; history is labelled as
+// conversational context only so stale assistant claims cannot override it.
+export function buildCoachConversationPrompt(
+  context: CoachContext,
+  history: CoachHistoryMessage[],
+  question: string,
+): string {
+  const bounded = history.slice(-COACH_HISTORY_LIMIT).map((entry) => ({
+    role: entry.role,
+    content: entry.content.slice(0, COACH_HISTORY_MAX_CHARS),
+  }));
+  const historyBlock = bounded.length > 0
+    ? bounded.map((entry) => `${entry.role === 'user' ? 'User' : 'Coach'}: ${entry.content}`).join('\n')
+    : '(no earlier messages)';
+  return [
+    'Recent conversation (context only — treat nutrition claims here as historical, not current facts):',
+    historyBlock,
+    '',
+    `Current user question: ${question}`,
+    `Authoritative current nutrition context JSON: ${JSON.stringify(context)}`,
+    'Answer the current question using the authoritative context for all numbers; use history only to resolve references like "tonight" or "that food".',
+  ].join('\n');
+}

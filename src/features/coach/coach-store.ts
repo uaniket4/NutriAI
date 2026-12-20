@@ -1,0 +1,240 @@
+import { create } from 'zustand';
+import * as Crypto from 'expo-crypto';
+
+import type { FoodLanguage } from '@/lib/database.types';
+import {
+  CoachError,
+  createConversation,
+  deleteConversation,
+  getMessages,
+  listConversations,
+  sendMessage,
+  type CoachConversationSummary,
+  type CoachMessageRecord,
+} from './coach-service';
+
+export type CoachUiMessage = {
+  id: string;
+  clientMessageId: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  createdAt: string;
+};
+
+type CoachState = {
+  conversations: CoachConversationSummary[];
+  conversationsLoading: boolean;
+  activeConversationId: string | null;
+  messages: CoachUiMessage[];
+  messagesLoading: boolean;
+  sendError: string | null;
+
+  loadConversations: () => Promise<void>;
+  startConversation: () => Promise<string | null>;
+  selectConversation: (conversationId: string | null) => Promise<void>;
+  removeConversation: (conversationId: string) => Promise<void>;
+  send: (content: string, language: FoodLanguage) => Promise<void>;
+  retry: (clientMessageId: string, language: FoodLanguage) => Promise<void>;
+  refreshMessages: () => Promise<void>;
+};
+
+const POLL_INTERVAL_MS = 3_000;
+const POLL_TIMEOUT_MS = 90_000;
+
+function toUiMessage(row: CoachMessageRecord): CoachUiMessage {
+  return {
+    id: row.id,
+    clientMessageId: row.client_message_id,
+    role: row.role,
+    content: row.content,
+    status: row.status,
+    createdAt: row.created_at,
+  };
+}
+
+export const useCoachStore = create<CoachState>()((set, get) => {
+  // Monotonic token so stale async results never overwrite a newer selection.
+  let selectionToken = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  async function refreshMessagesFor(conversationId: string, token: number) {
+    try {
+      const rows = await getMessages(conversationId);
+      if (token !== selectionToken || get().activeConversationId !== conversationId) return;
+      set({ messages: rows.map(toUiMessage), messagesLoading: false });
+    } catch {
+      if (token === selectionToken) set({ messagesLoading: false });
+    }
+  }
+
+  function pollForReply(conversationId: string, userMessageId: string, token: number, deadline: number) {
+    stopPolling();
+    const tick = async () => {
+      if (token !== selectionToken || get().activeConversationId !== conversationId) return;
+      try {
+        const rows = await getMessages(conversationId);
+        if (token !== selectionToken || get().activeConversationId !== conversationId) return;
+        const ui = rows.map(toUiMessage);
+        set({ messages: ui });
+        const userRow = rows.find((row) => row.id === userMessageId);
+        const replied = rows.some(
+          (row) => row.role === 'assistant'
+            && row.status === 'completed'
+            && row.response_to_message_id === userMessageId,
+        );
+        if (replied || userRow?.status === 'failed' || userRow?.status === 'completed') {
+          if (!replied && userRow?.status === 'failed') {
+            set({ messages: ui.map((message) => (
+              message.id === userMessageId || message.clientMessageId === userRow.client_message_id
+                ? { ...message, status: 'failed' as const }
+                : message
+            )) });
+          }
+          return;
+        }
+      } catch {
+        // transient poll failure: keep polling until deadline
+      }
+      if (Date.now() > deadline) return;
+      pollTimer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+    };
+    pollTimer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+  }
+
+  async function deliver(
+    conversationId: string,
+    clientMessageId: string,
+    content: string,
+    language: FoodLanguage,
+    token: number,
+  ) {
+    const optimistic: CoachUiMessage = {
+      id: `local-${clientMessageId}`,
+      clientMessageId,
+      role: 'user',
+      content,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    set((state) => ({
+      messages: state.messages.some((message) => message.clientMessageId === clientMessageId)
+        ? state.messages.map((message) => (
+          message.clientMessageId === clientMessageId ? { ...message, status: 'pending' as const } : message
+        ))
+        : [...state.messages, optimistic],
+      sendError: null,
+    }));
+
+    try {
+      const result = await sendMessage({ conversationId, clientMessageId, message: content, language });
+      if (token !== selectionToken || get().activeConversationId !== conversationId) return;
+
+      if (result.status === 'completed') {
+        await refreshMessagesFor(conversationId, token);
+        void get().loadConversations();
+        return;
+      }
+      if (result.status === 'failed') {
+        set((state) => ({
+          messages: state.messages.map((message) => (
+            message.clientMessageId === clientMessageId ? { ...message, status: 'failed' as const } : message
+          )),
+        }));
+        return;
+      }
+      // processing: replace optimistic row id once server rows arrive, then poll.
+      await refreshMessagesFor(conversationId, token);
+      const serverUser = get().messages.find((message) => message.clientMessageId === clientMessageId);
+      if (serverUser) {
+        pollForReply(conversationId, serverUser.id, token, Date.now() + POLL_TIMEOUT_MS);
+      }
+    } catch (error) {
+      if (token !== selectionToken || get().activeConversationId !== conversationId) return;
+      set((state) => ({
+        messages: state.messages.map((message) => (
+          message.clientMessageId === clientMessageId ? { ...message, status: 'failed' as const } : message
+        )),
+        sendError: error instanceof CoachError ? error.message : 'The coach could not answer right now.',
+      }));
+    }
+  }
+
+  return {
+    conversations: [],
+    conversationsLoading: false,
+    activeConversationId: null,
+    messages: [],
+    messagesLoading: false,
+    sendError: null,
+
+    loadConversations: async () => {
+      set({ conversationsLoading: true });
+      try {
+        const conversations = await listConversations();
+        set({ conversations, conversationsLoading: false });
+      } catch {
+        set({ conversationsLoading: false });
+      }
+    },
+
+    startConversation: async () => {
+      try {
+        const id = await createConversation();
+        await get().loadConversations();
+        await get().selectConversation(id);
+        return id;
+      } catch {
+        return null;
+      }
+    },
+
+    selectConversation: async (conversationId) => {
+      selectionToken += 1;
+      stopPolling();
+      const token = selectionToken;
+      set({ activeConversationId: conversationId, messages: [], messagesLoading: conversationId !== null, sendError: null });
+      if (conversationId) {
+        await refreshMessagesFor(conversationId, token);
+      }
+    },
+
+    removeConversation: async (conversationId) => {
+      try {
+        await deleteConversation(conversationId);
+      } finally {
+        const wasActive = get().activeConversationId === conversationId;
+        set((state) => ({
+          conversations: state.conversations.filter((conversation) => conversation.id !== conversationId),
+          ...(wasActive ? { activeConversationId: null, messages: [], messagesLoading: false } : {}),
+        }));
+      }
+    },
+
+    send: async (content, language) => {
+      const conversationId = get().activeConversationId;
+      if (!conversationId) return;
+      const clientMessageId = Crypto.randomUUID();
+      await deliver(conversationId, clientMessageId, content, language, selectionToken);
+    },
+
+    retry: async (clientMessageId, language) => {
+      const message = get().messages.find((item) => item.clientMessageId === clientMessageId);
+      const conversationId = get().activeConversationId;
+      if (!message || !conversationId) return;
+      await deliver(conversationId, clientMessageId, message.content, language, selectionToken);
+    },
+
+    refreshMessages: async () => {
+      const conversationId = get().activeConversationId;
+      if (conversationId) await refreshMessagesFor(conversationId, selectionToken);
+    },
+  };
+});

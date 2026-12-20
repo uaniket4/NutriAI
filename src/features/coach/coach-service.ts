@@ -4,7 +4,10 @@ import type { FoodLanguage } from '@/lib/database.types';
 export type CoachErrorCode =
   | 'UNAUTHORIZED'
   | 'INVALID_REQUEST'
+  | 'NOT_FOUND'
+  | 'PROCESSING'
   | 'PROVIDER_UNAVAILABLE'
+  | 'PERSISTENCE_FAILED'
   | 'UNKNOWN';
 
 export class CoachError extends Error {
@@ -17,45 +20,68 @@ export class CoachError extends Error {
   }
 }
 
-export async function askCoach(input: {
-  message: string;
-  language: FoodLanguage;
-}): Promise<string> {
-  const trimmed = input.message.trim();
-  if (!trimmed) {
-    throw new CoachError('Ask the coach a question first.', 'INVALID_REQUEST');
-  }
+export type CoachConversationSummary = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  last_message_at: string | null;
+};
 
-  const { data, error } = await requireSupabase().functions.invoke<unknown>('nutrition-coach', {
-    body: { message: trimmed, language: input.language },
-  });
+export type CoachMessageRecord = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  client_message_id: string | null;
+  response_to_message_id: string | null;
+  created_at: string;
+};
 
+export type CoachSendResult =
+  | { status: 'completed'; reply: string; messageId: string }
+  | { status: 'processing'; messageId: string }
+  | { status: 'failed'; messageId: string };
+
+type InvokeError = {
+  context?: unknown;
+};
+
+async function invokeCoach<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await requireSupabase().functions.invoke<unknown>('nutrition-coach', { body });
   if (error) {
-    const context = error.context as { status?: unknown; clone?: unknown; json?: unknown } | null;
-    const isResponseLike = typeof context === 'object' && context !== null
-      && typeof context.status === 'number'
-      && typeof context.clone === 'function';
-    if (isResponseLike) {
-      const response = context as Response;
-      const body: unknown = await response.clone().json().catch(() => null);
-      if (isRecord(body) && isRecord(body.error) && typeof body.error.code === 'string') {
-        const code = parseCoachErrorCode(body.error.code);
-        const message = typeof body.error.message === 'string'
-          ? body.error.message
-          : 'The coach could not answer right now.';
-        throw new CoachError(message, code);
-      }
-      if (response.status === 401) {
-        throw new CoachError('Sign in before using the coach.', 'UNAUTHORIZED');
-      }
-    }
-    throw new CoachError('Could not reach the coach. Check your connection and try again.', 'PROVIDER_UNAVAILABLE');
+    throw await toCoachError(error as InvokeError);
   }
+  return data as T;
+}
 
-  if (!isRecord(data) || typeof data.reply !== 'string' || data.reply.trim().length === 0) {
-    throw new CoachError('The coach returned no answer.', 'UNKNOWN');
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+async function toCoachError(error: InvokeError): Promise<CoachError> {
+  const context = error.context as { status?: unknown; clone?: unknown } | null;
+  const isResponseLike = typeof context === 'object' && context !== null
+    && typeof context.status === 'number'
+    && typeof context.clone === 'function';
+  if (isResponseLike) {
+    const response = context as Response;
+    const body: unknown = await response.clone().json().catch(() => null);
+    if (isRecord(body) && isRecord(body.error) && typeof body.error.code === 'string') {
+      return new CoachError(
+        typeof body.error.message === 'string' ? body.error.message : 'The coach could not answer right now.',
+        parseCoachErrorCode(body.error.code),
+      );
+    }
+    if (response.status === 401) {
+      return new CoachError('Sign in before using the coach.', 'UNAUTHORIZED');
+    }
+    if (response.status === 404) {
+      return new CoachError('Conversation not found.', 'NOT_FOUND');
+    }
   }
-  return data.reply;
+  return new CoachError('Could not reach the coach. Check your connection and try again.', 'PROVIDER_UNAVAILABLE');
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,8 +89,97 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseCoachErrorCode(value: string): CoachErrorCode {
-  if (value === 'UNAUTHORIZED' || value === 'INVALID_REQUEST' || value === 'PROVIDER_UNAVAILABLE') {
+  if (
+    value === 'UNAUTHORIZED'
+    || value === 'INVALID_REQUEST'
+    || value === 'NOT_FOUND'
+    || value === 'PROCESSING'
+    || value === 'PROVIDER_UNAVAILABLE'
+    || value === 'PERSISTENCE_FAILED'
+  ) {
     return value;
   }
   return 'UNKNOWN';
+}
+
+export async function listConversations(): Promise<CoachConversationSummary[]> {
+  const data = await invokeCoach<{ conversations?: unknown }>({ action: 'list' });
+  return asArray<CoachConversationSummary>(data.conversations);
+}
+
+export async function createConversation(title?: string): Promise<string> {
+  const data = await invokeCoach<{ conversation_id?: unknown }>({
+    action: 'create',
+    ...(title ? { title } : {}),
+  });
+  if (typeof data.conversation_id !== 'string') {
+    throw new CoachError('The coach did not create the conversation.', 'UNKNOWN');
+  }
+  return data.conversation_id;
+}
+
+export async function getMessages(conversationId: string): Promise<CoachMessageRecord[]> {
+  const data = await invokeCoach<{ messages?: unknown }>({
+    action: 'messages',
+    conversation_id: conversationId,
+  });
+  return asArray<CoachMessageRecord>(data.messages);
+}
+
+export async function deleteConversation(conversationId: string): Promise<boolean> {
+  const data = await invokeCoach<{ deleted?: unknown }>({
+    action: 'delete',
+    conversation_id: conversationId,
+  });
+  return data.deleted === true;
+}
+
+export async function sendMessage(input: {
+  conversationId: string;
+  clientMessageId: string;
+  message: string;
+  language: FoodLanguage;
+}): Promise<CoachSendResult> {
+  const trimmed = input.message.trim();
+  if (!trimmed) {
+    throw new CoachError('Ask the coach a question first.', 'INVALID_REQUEST');
+  }
+  const data = await invokeCoach<{
+    status?: unknown;
+    reply?: unknown;
+    message_id?: unknown;
+  }>({
+    action: 'send',
+    conversation_id: input.conversationId,
+    client_message_id: input.clientMessageId,
+    message: trimmed,
+    language: input.language,
+  });
+
+  const messageId = typeof data.message_id === 'string' ? data.message_id : '';
+  if (data.status === 'completed' && typeof data.reply === 'string' && data.reply.trim()) {
+    return { status: 'completed', reply: data.reply, messageId };
+  }
+  if (data.status === 'processing') {
+    return { status: 'processing', messageId };
+  }
+  if (data.status === 'failed') {
+    return { status: 'failed', messageId };
+  }
+  throw new CoachError('The coach returned an unexpected response.', 'UNKNOWN');
+}
+
+// Stateless single-shot chat kept for backward compatibility.
+export async function askCoach(input: {
+  message: string;
+  language: FoodLanguage;
+}): Promise<string> {
+  const data = await invokeCoach<{ reply?: unknown }>({
+    message: input.message.trim(),
+    language: input.language,
+  });
+  if (typeof data.reply !== 'string' || data.reply.trim().length === 0) {
+    throw new CoachError('The coach returned no answer.', 'UNKNOWN');
+  }
+  return data.reply;
 }

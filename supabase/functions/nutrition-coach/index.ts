@@ -3,8 +3,10 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'; // eslint
 
 import {
   buildCoachContext,
+  buildCoachConversationPrompt,
   buildCoachSystemPrompt,
   buildCoachUserPrompt,
+  type CoachHistoryMessage,
   type CoachMealItem,
   type CoachProfile,
 } from '../../../src/features/coach/coach-context.ts';
@@ -16,20 +18,28 @@ declare const Deno: {
 
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_MESSAGE_CHARS = 1_000;
+const MAX_TITLE_CHARS = 120;
 const MAX_MODEL_OUTPUT_CHARS = 8_000;
 const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const PROVIDER_TIMEOUT_MS = 60_000;
+const HISTORY_FETCH_LIMIT = 12;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Origin': '*',
 };
 
+type ServiceClient = ReturnType<typeof createClient>;
+
 type CoachLanguage = 'en' | 'hi' | 'mr';
 type EdgeErrorCode =
   | 'INVALID_REQUEST'
+  | 'UNAUTHORIZED'
+  | 'NOT_FOUND'
+  | 'PROCESSING'
   | 'PROVIDER_UNAVAILABLE'
-  | 'UNAUTHORIZED';
+  | 'PERSISTENCE_FAILED';
 
 class EdgeRequestError extends Error {
   constructor(
@@ -71,22 +81,109 @@ async function readJsonBody(request: Request): Promise<unknown> {
   }
 }
 
-function parseCoachRequest(body: unknown): { message: string; language: CoachLanguage } {
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
+}
+
+function isLanguage(value: unknown): value is CoachLanguage {
+  return value === 'en' || value === 'hi' || value === 'mr';
+}
+
+function requireString(body: Record<string, unknown>, key: string, max: number): string {
+  const value = body[key];
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > max) {
+    throw new EdgeRequestError(400, 'INVALID_REQUEST', `A valid ${key} is required.`);
+  }
+  return value.trim();
+}
+
+function optionalString(body: Record<string, unknown>, key: string, max: number): string | null {
+  const value = body[key];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.length > max) {
+    throw new EdgeRequestError(400, 'INVALID_REQUEST', `Invalid ${key}.`);
+  }
+  return value.trim() || null;
+}
+
+function requireUuid(body: Record<string, unknown>, key: string): string {
+  const value = body[key];
+  if (!isUuid(value)) {
+    throw new EdgeRequestError(400, 'INVALID_REQUEST', `A valid ${key} is required.`);
+  }
+  return value;
+}
+
+type CoachAction =
+  | { action: 'chat'; message: string; language: CoachLanguage }
+  | { action: 'list' }
+  | { action: 'create'; title: string | null }
+  | { action: 'messages'; conversationId: string }
+  | { action: 'send'; conversationId: string; clientMessageId: string; message: string; language: CoachLanguage }
+  | { action: 'delete'; conversationId: string };
+
+const ACTION_KEYS: Record<string, string[]> = {
+  chat: ['action', 'language', 'message'],
+  list: ['action'],
+  create: ['action', 'title'],
+  messages: ['action', 'conversation_id'],
+  send: ['action', 'client_message_id', 'conversation_id', 'language', 'message'],
+  delete: ['action', 'conversation_id'],
+};
+
+// Legacy clients post {message, language} with no action; treat as 'chat'.
+function parseCoachRequest(body: unknown): CoachAction {
   if (!isRecord(body)) {
     throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Request body must be a JSON object.');
   }
-  const keys = Object.keys(body).sort();
-  if (keys.join(',') !== 'language,message') {
+  const rawAction = body.action;
+  const action = rawAction === undefined && 'message' in body ? 'chat' : rawAction;
+  if (typeof action !== 'string' || !(action in ACTION_KEYS)) {
+    throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Unknown coach action.');
+  }
+  const keys = Object.keys(body);
+  const allowed = action === 'chat' && rawAction === undefined
+    ? ['language', 'message']
+    : ACTION_KEYS[action];
+  // Optional fields (e.g. title) may be omitted; required fields are enforced
+  // by the require* helpers in each branch.
+  if (!keys.every((key) => allowed.includes(key))) {
     throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Unexpected request fields.');
   }
-  const { message, language } = body;
-  if (typeof message !== 'string' || message.trim().length === 0 || message.length > MAX_MESSAGE_CHARS) {
-    throw new EdgeRequestError(400, 'INVALID_REQUEST', 'A valid message is required.');
+
+  switch (action) {
+    case 'chat': {
+      const message = requireString(body, 'message', MAX_MESSAGE_CHARS);
+      const language = body.language;
+      if (!isLanguage(language)) {
+        throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Unsupported language.');
+      }
+      return { action, message, language };
+    }
+    case 'list':
+      return { action };
+    case 'create':
+      return { action, title: optionalString(body, 'title', MAX_TITLE_CHARS) };
+    case 'messages':
+      return { action, conversationId: requireUuid(body, 'conversation_id') };
+    case 'send': {
+      const language = body.language;
+      if (!isLanguage(language)) {
+        throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Unsupported language.');
+      }
+      return {
+        action,
+        conversationId: requireUuid(body, 'conversation_id'),
+        clientMessageId: requireUuid(body, 'client_message_id'),
+        message: requireString(body, 'message', MAX_MESSAGE_CHARS),
+        language,
+      };
+    }
+    case 'delete':
+      return { action, conversationId: requireUuid(body, 'conversation_id') };
+    default:
+      throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Unknown coach action.');
   }
-  if (language !== 'en' && language !== 'hi' && language !== 'mr') {
-    throw new EdgeRequestError(400, 'INVALID_REQUEST', 'Unsupported language.');
-  }
-  return { message: message.trim(), language };
 }
 
 function todayUtc(): string {
@@ -94,7 +191,7 @@ function todayUtc(): string {
 }
 
 async function loadCoachData(
-  serviceClient: ReturnType<typeof createClient>,
+  userClient: ReturnType<typeof createClient>,
   userId: string,
   today: string,
   language: CoachLanguage,
@@ -104,18 +201,18 @@ async function loadCoachData(
   const startDate = windowStart.toISOString().slice(0, 10);
 
   const [profileResult, mealsResult, catalogueResult] = await Promise.all([
-    serviceClient
+    userClient
       .from('profiles')
       .select('display_name,date_of_birth,sex,height_cm,current_weight_kg,goal,activity_level,dietary_preference,allergies,exclusions')
       .eq('user_id', userId)
       .maybeSingle(),
-    serviceClient
+    userClient
       .from('meal_logs')
       .select('id,log_date,meal_type')
       .eq('user_id', userId)
       .gte('log_date', startDate)
       .lte('log_date', today),
-    serviceClient
+    userClient
       .from('food_catalog_translations')
       .select('name,food_catalog_items!inner(is_active)')
       .eq('language_code', language)
@@ -169,7 +266,7 @@ async function loadCoachData(
 
   let items: CoachMealItem[] = [];
   if (mealIds.length > 0) {
-    const { data: itemRows, error: itemsError } = await serviceClient
+    const { data: itemRows, error: itemsError } = await userClient
       .from('meal_log_items')
       .select('meal_log_id,food_name_snapshot,quantity_grams,calories_snapshot,protein_snapshot,carbohydrates_snapshot,fat_snapshot,fibre_snapshot')
       .in('meal_log_id', mealIds);
@@ -266,6 +363,178 @@ async function generateCoachReply(
   }
 }
 
+function rpcError(error: { code?: string; message?: string }, fallback: string): EdgeRequestError {
+  const message = typeof error.message === 'string' ? error.message : fallback;
+  if (error.code === '42501') {
+    return new EdgeRequestError(403, 'NOT_FOUND', message.includes('not found') ? 'Conversation not found.' : 'Access denied.');
+  }
+  if (error.code === '22023') {
+    return new EdgeRequestError(400, 'INVALID_REQUEST', message);
+  }
+  return new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', fallback);
+}
+
+async function handleStatelessChat(
+  userClient: ServiceClient,
+  userId: string,
+  input: { message: string; language: CoachLanguage },
+  accountId: string,
+  apiToken: string,
+): Promise<Response> {
+  const today = todayUtc();
+  const { profile, items, catalogueFoods } = await loadCoachData(userClient, userId, today, input.language);
+  const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
+  const reply = await generateCoachReply(
+    buildCoachSystemPrompt(input.language),
+    buildCoachUserPrompt(context, input.message),
+    accountId,
+    apiToken,
+  );
+  console.log(JSON.stringify({ event: 'nutrition_coach.reply', userId, language: input.language, daysLogged: context.daysLogged }));
+  return jsonResponse({ reply }, 200);
+}
+
+type CoachMessageRow = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: string;
+  client_message_id: string | null;
+  response_to_message_id: string | null;
+  created_at: string;
+};
+
+async function handlePersistentSend(
+  userClient: ServiceClient,
+  serviceRoleKey: string | undefined,
+  supabaseUrl: string,
+  userId: string,
+  input: { conversationId: string; clientMessageId: string; message: string; language: CoachLanguage },
+  accountId: string,
+  apiToken: string,
+): Promise<Response> {
+  if (!serviceRoleKey) {
+    throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'The coach is not configured.');
+  }
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  // 1-2. Persist the user message idempotently (ownership enforced by RPC).
+  const { data: sendRows, error: sendError } = await userClient.rpc('send_coach_message', {
+    p_conversation_id: input.conversationId,
+    p_client_message_id: input.clientMessageId,
+    p_content: input.message,
+  });
+  if (sendError) throw rpcError(sendError, 'Could not send the message.');
+  const sendRow = Array.isArray(sendRows) ? sendRows[0] : sendRows;
+  const messageId = sendRow?.message_id as string | undefined;
+  if (!messageId) {
+    throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'Could not send the message.');
+  }
+
+  // 3-7. Claim the message for inference (service-role RPC, ownership via userId).
+  const { data: claimRows, error: claimError } = await serviceClient.rpc('claim_coach_message', {
+    p_message_id: messageId,
+    p_user_id: userId,
+  });
+  if (claimError) {
+    console.error(JSON.stringify({ event: 'nutrition_coach.claim_failed', userId, messageId, error: claimError.message }));
+    throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'Could not process the message.');
+  }
+  const claim = Array.isArray(claimRows) ? claimRows[0] : claimRows;
+  const claimStatus = claim?.claim_status as string | undefined;
+
+  if (claimStatus === 'completed') {
+    return jsonResponse({ status: 'completed', reply: claim?.reply ?? '', message_id: messageId }, 200);
+  }
+  if (claimStatus === 'processing' || claimStatus === 'pending') {
+    // Another invocation owns the claim: never trigger a second inference.
+    // The client polls messages for the outcome.
+    return jsonResponse({ status: 'processing', message_id: messageId }, 200);
+  }
+  if (claimStatus === 'failed') {
+    // Lost a race to a failure transition; surface it so the client can retry.
+    return jsonResponse({ status: 'failed', message_id: messageId }, 200);
+  }
+  if (claimStatus !== 'accepted') {
+    throw new EdgeRequestError(404, 'NOT_FOUND', 'Message not found.');
+  }
+
+  // 8-11. Rebuild authoritative nutrition context + bounded history, infer.
+  let reply: string;
+  try {
+    const today = todayUtc();
+    const [{ profile, items, catalogueFoods }, historyRows] = await Promise.all([
+      loadCoachData(userClient, userId, today, input.language),
+      fetchConversationHistory(userClient, input.conversationId, messageId),
+    ]);
+    const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
+    reply = await generateCoachReply(
+      buildCoachSystemPrompt(input.language),
+      buildCoachConversationPrompt(context, historyRows, input.message),
+      accountId,
+      apiToken,
+    );
+  } catch (error) {
+    const failResult = await serviceClient.rpc('fail_coach_message', {
+      p_message_id: messageId,
+      p_user_id: userId,
+    });
+    if (failResult.error) {
+      console.error(JSON.stringify({ event: 'nutrition_coach.fail_mark_failed', userId, messageId, error: failResult.error.message }));
+    }
+    throw error;
+  }
+
+  // 12-13. Persist the assistant reply before reporting success.
+  const { data: doneRows, error: doneError } = await serviceClient.rpc('complete_coach_message', {
+    p_message_id: messageId,
+    p_user_id: userId,
+    p_reply: reply,
+  });
+  const done = Array.isArray(doneRows) ? doneRows[0] : doneRows;
+  const doneStatus = done?.status as string | undefined;
+  if (doneError || doneStatus !== 'completed') {
+    console.error(JSON.stringify({
+      event: 'nutrition_coach.persist_failed',
+      userId,
+      messageId,
+      status: doneStatus ?? 'error',
+      error: doneError?.message ?? null,
+    }));
+    throw new EdgeRequestError(503, 'PERSISTENCE_FAILED', 'The coach answered but could not save the reply. Please retry.');
+  }
+
+  console.log(JSON.stringify({
+    event: 'nutrition_coach.persistent_reply',
+    userId,
+    conversationId: input.conversationId,
+    messageId,
+    language: input.language,
+  }));
+  return jsonResponse({ status: 'completed', reply, message_id: messageId }, 200);
+}
+
+async function fetchConversationHistory(
+  userClient: ServiceClient,
+  conversationId: string,
+  currentMessageId: string,
+): Promise<CoachHistoryMessage[]> {
+  const { data, error } = await userClient.rpc('get_coach_messages', {
+    p_conversation_id: conversationId,
+    p_limit: HISTORY_FETCH_LIMIT,
+  });
+  if (error) {
+    console.error(JSON.stringify({ event: 'nutrition_coach.history_failed', conversationId, error: error.message }));
+    return [];
+  }
+  const rows = (Array.isArray(data) ? data : []) as CoachMessageRow[];
+  return rows
+    .filter((row) => row.id !== currentMessageId && row.status === 'completed')
+    .map((row) => ({ role: row.role, content: row.content }));
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -277,6 +546,7 @@ Deno.serve(async (request: Request) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID');
     const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN');
     if (!supabaseUrl || !supabaseAnonKey || !cloudflareAccountId || !cloudflareApiToken) {
@@ -299,37 +569,49 @@ Deno.serve(async (request: Request) => {
     }
 
     const input = parseCoachRequest(await readJsonBody(request));
-    const today = todayUtc();
-    // All reads go through the user-scoped client: RLS enforces ownership of
-    // profiles and meal data, and catalogue tables are readable by authenticated.
-    const { profile, items, catalogueFoods } = await loadCoachData(
-      supabase,
-      userData.user.id,
-      today,
-      input.language,
-    );
-    const context = buildCoachContext({
-      today,
-      language: input.language,
-      profile,
-      items,
-      catalogueFoods,
-    });
+    const userId = userData.user.id;
 
-    const reply = await generateCoachReply(
-      buildCoachSystemPrompt(input.language),
-      buildCoachUserPrompt(context, input.message),
-      cloudflareAccountId,
-      cloudflareApiToken,
-    );
-
-    console.log(JSON.stringify({
-      event: 'nutrition_coach.reply',
-      userId: userData.user.id,
-      language: input.language,
-      daysLogged: context.daysLogged,
-    }));
-    return jsonResponse({ reply }, 200);
+    switch (input.action) {
+      case 'list': {
+        const { data, error } = await supabase.rpc('list_coach_conversations');
+        if (error) throw rpcError(error, 'Could not load conversations.');
+        return jsonResponse({ conversations: data ?? [] }, 200);
+      }
+      case 'create': {
+        const { data, error } = await supabase.rpc('create_coach_conversation', {
+          p_title: input.title,
+        });
+        if (error) throw rpcError(error, 'Could not create the conversation.');
+        return jsonResponse({ conversation_id: data }, 200);
+      }
+      case 'messages': {
+        const { data, error } = await supabase.rpc('get_coach_messages', {
+          p_conversation_id: input.conversationId,
+          p_limit: 100,
+        });
+        if (error) throw rpcError(error, 'Could not load messages.');
+        return jsonResponse({ messages: data ?? [] }, 200);
+      }
+      case 'delete': {
+        const { data, error } = await supabase.rpc('delete_coach_conversation', {
+          p_conversation_id: input.conversationId,
+        });
+        if (error) throw rpcError(error, 'Could not delete the conversation.');
+        return jsonResponse({ deleted: data === true }, 200);
+      }
+      case 'chat':
+        return await handleStatelessChat(supabase, userId, input, cloudflareAccountId, cloudflareApiToken);
+      case 'send':
+        return await handlePersistentSend(
+          supabase,
+          serviceRoleKey,
+          supabaseUrl,
+          userId,
+          input,
+          cloudflareAccountId,
+          cloudflareApiToken,
+        );
+    }
   } catch (error) {
     if (error instanceof EdgeRequestError) {
       return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
