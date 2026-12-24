@@ -56,9 +56,9 @@ export function LanguageScreen() {
               const selected = language === option.id;
               return (
                 <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => void selectLanguage(option.id)}>
-                  <Card style={[styles.option, selected && { borderColor: colors.accent, borderWidth: 1.5 }]}>
+                  <Card style={[styles.option, selected && { borderColor: palette.turmeric, borderWidth: 2, backgroundColor: colors.secondarySoft }]}>
                     <View style={styles.optionText}><AppText size={19} weight="semibold">{option.native}</AppText><AppText size={13} muted>{option.title} · {option.subtitle}</AppText></View>
-                    <View style={[styles.radio, { borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.accent : 'transparent' }]}>{selected ? <Check size={14} color={palette.white} /> : null}</View>
+                    <View style={[styles.radio, { borderColor: selected ? palette.turmeric : colors.border, backgroundColor: selected ? palette.turmeric : 'transparent' }]}>{selected ? <Check size={14} color={palette.white} /> : null}</View>
                   </Card>
                 </Pressable>
               );

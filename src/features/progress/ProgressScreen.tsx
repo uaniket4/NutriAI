@@ -2,7 +2,7 @@ import { ArrowDownRight, ArrowUpRight, Check, Flame, Utensils } from 'lucide-rea
 import { StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Card, ProgressBar, SectionHeading } from '@/components/ui';
+import { AppText, Card, Eyebrow, ProgressBar, SectionHeading } from '@/components/ui';
 import { activityDays } from '@/mocks/dashboard';
 import { useAppStore } from '@/state/app-store';
 import { getMessages } from '@/i18n/translations';
@@ -15,9 +15,9 @@ export function ProgressScreen() {
 
   return (
     <Screen>
-      <View style={styles.heading}><AppText size={13} muted>{t.today}</AppText><AppText size={28} weight="bold">{t.progressScreenTitle}</AppText><AppText muted>{t.progressSubtitle}</AppText></View>
-      <Card style={styles.streakCard}>
-        <View style={[styles.flame, { backgroundColor: colors.accentSoft }]}><Flame color={colors.accent} size={21} /></View>
+      <View style={styles.heading}><Eyebrow>{t.today}</Eyebrow><AppText variant="title" weight="bold">{t.progressScreenTitle}</AppText><AppText muted>{t.progressSubtitle}</AppText></View>
+      <Card style={[styles.streakCard, { backgroundColor: colors.secondarySoft, borderColor: palette.turmeric }]}>
+        <View style={[styles.flame, { backgroundColor: palette.turmeric }]}><Flame color={palette.leafDeep} size={21} /></View>
         <View style={styles.streakText}><AppText size={12} muted>YOUR CURRENT STREAK</AppText><AppText size={25} weight="bold">6 days</AppText></View>
         <View style={styles.streakBadge}><AppText size={11} weight="semibold">Lovely work</AppText></View>
       </Card>

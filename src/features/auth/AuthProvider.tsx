@@ -5,6 +5,7 @@ import { AppState } from 'react-native';
 import { useAppStore } from '@/state/app-store';
 import { fetchProfile, type UserProfile } from '@/features/profile/profile-service';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { usePremiumStore } from '@/features/premium/premium-store';
 
 type AuthContextValue = {
   session: Session | null;
@@ -45,6 +46,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         profileRequestId.current += 1;
         setProfile(null);
         setError(null);
+        void usePremiumStore.getState().reset();
       }
       if (event === 'SIGNED_IN') {
         profileRequestId.current += 1;
@@ -58,6 +60,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setSessionLoading(false);
     });
 
+    void usePremiumStore.getState().initialise();
     void client.auth.getSession().then(({ data, error: sessionError }) => {
       if (!active) return;
       if (sessionError) {
@@ -111,6 +114,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setIsProfileLoading(false);
     }
   }, [session, setPreferencesFromServer]);
+
+  useEffect(() => {
+    if (session?.user.id) void usePremiumStore.getState().initialise(session.user.id);
+  }, [session?.user.id]);
 
   useEffect(() => {
     if (authLoading) return;

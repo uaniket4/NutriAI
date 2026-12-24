@@ -1,9 +1,10 @@
 import { Link, router } from 'expo-router';
-import { ArrowRight, Bell, Flame, Leaf, Sparkles } from 'lucide-react-native';
+import { ArrowRight, Bell, Crown, Flame, Leaf, Sparkles } from 'lucide-react-native';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Avatar, Button, Card, Pill, ProgressBar, SectionHeading } from '@/components/ui';
+import { AppText, Avatar, Button, Card, Eyebrow, Pill, ProgressBar, SectionHeading } from '@/components/ui';
+import { usePremium } from '@/features/premium/premium-store';
 import { nutrition } from '@/mocks/dashboard';
 import { useAppStore } from '@/state/app-store';
 import { useTheme } from '@/theme/use-theme';
@@ -16,14 +17,15 @@ export function HomeScreen() {
   const t = getMessages(useAppStore((state) => state.language));
   const { profile } = useAuth();
   const isDark = useAppStore((state) => state.theme === 'dark');
+  const { isPremium } = usePremium();
   const remaining = nutrition.goal - nutrition.eaten;
 
   return (
     <Screen>
       <View style={styles.top}>
         <View style={styles.greeting}>
-          <AppText size={13} muted>{t.today}</AppText>
-          <AppText size={25} weight="bold" style={styles.title}>{t.greeting.replace('{name}', profile?.display_name || t.fallbackName)}</AppText>
+          <Eyebrow>{t.today}</Eyebrow>
+          <AppText variant="title" weight="bold" style={styles.title}>{t.greeting.replace('{name}', profile?.display_name || t.fallbackName)}</AppText>
           <AppText muted>{t.homeIntro}</AppText>
         </View>
         <Link href="/profile" asChild>
@@ -34,31 +36,49 @@ export function HomeScreen() {
         </Link>
       </View>
 
-      <Card style={styles.nutritionCard} delay={40}>
-        <SectionHeading title={t.nutrition} action={t.seeDetails} onAction={() => router.push('/(tabs)/food')} />
+      <Card style={[styles.nutritionCard, { backgroundColor: palette.leaf, borderColor: palette.leaf }]} delay={40}>
+        <View style={styles.heroHeading}>
+          <AppText variant="heading" weight="bold" style={styles.heroText}>{t.nutrition}</AppText>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/(tabs)/food')} hitSlop={8}><AppText size={13} weight="bold" style={{ color: palette.turmeric }}>{t.seeDetails}</AppText></Pressable>
+        </View>
         <View style={styles.calorieLine}>
           <View>
-            <AppText size={12} muted>{t.calories}</AppText>
-            <View style={styles.calorieAmount}><AppText size={31} weight="bold">{nutrition.eaten.toLocaleString()}</AppText><AppText size={14} muted> / {nutrition.goal.toLocaleString()}</AppText></View>
+            <AppText size={12} style={styles.heroMuted}>{t.calories}</AppText>
+            <View style={styles.calorieAmount}><AppText size={34} weight="bold" style={styles.heroText}>{nutrition.eaten.toLocaleString()}</AppText><AppText size={14} style={styles.heroMuted}> / {nutrition.goal.toLocaleString()}</AppText></View>
           </View>
-          <View style={[styles.remainingBadge, { backgroundColor: colors.accentSoft }]}>
-            <AppText size={13} weight="bold">{remaining}</AppText>
-            <AppText size={10} muted>{t.remaining}</AppText>
+          <View style={[styles.remainingBadge, { backgroundColor: palette.turmeric }]}>
+            <AppText size={15} weight="bold" style={{ color: palette.leafDeep }}>{remaining}</AppText>
+            <AppText size={10} weight="semibold" style={{ color: palette.leafDeep }}>{t.remaining}</AppText>
           </View>
         </View>
-        <ProgressBar value={nutrition.eaten / nutrition.goal} color={palette.forest} />
+        <ProgressBar value={nutrition.eaten / nutrition.goal} color={palette.turmeric} height={11} />
         <View style={styles.macroRow}>
           {nutrition.macros.map((macro, index) => {
             const label = macro.key === 'protein' ? t.protein : macro.key === 'carbs' ? t.carbs : t.fat;
             return (
               <View key={macro.key} style={styles.macro}>
-                <View style={styles.macroTop}><AppText size={12} muted>{label}</AppText><AppText size={12} weight="semibold">{macro.amount}</AppText></View>
+                <View style={styles.macroTop}><AppText size={12} style={styles.heroMuted}>{label}</AppText><AppText size={12} weight="semibold" style={styles.heroText}>{macro.amount}</AppText></View>
                 <ProgressBar value={macro.progress} color={macro.color} />
               </View>
             );
           })}
         </View>
       </Card>
+
+      {!isPremium ? (
+        <Link href="/paywall" asChild>
+          <Pressable accessibilityRole="button" accessibilityLabel={t.premium.goPremium}>
+            <Card style={[styles.premiumCard, { backgroundColor: colors.secondarySoft, borderColor: palette.turmeric }]} delay={70}>
+              <View style={styles.premiumIcon}><Crown size={19} color={palette.leafDeep} /></View>
+              <View style={styles.premiumText}>
+                <AppText weight="bold">{t.premium.upsellTitle}</AppText>
+                <AppText size={12.5} muted style={styles.premiumBody}>{t.premium.upsellBody}</AppText>
+              </View>
+              <ArrowRight size={18} color={colors.spice} />
+            </Card>
+          </Pressable>
+        </Link>
+      ) : null}
 
       <SectionHeading title={t.nextMeal} />
       <Card style={styles.mealCard} delay={100}>
@@ -106,7 +126,14 @@ const styles = StyleSheet.create({
   title: { letterSpacing: -0.5 },
   profileButton: { paddingLeft: 10, paddingVertical: 5 },
   notification: { position: 'absolute', top: 0, right: -2, borderRadius: 12, padding: 5, borderWidth: 1, borderColor: palette.ivory },
-  nutritionCard: { marginBottom: 25, padding: 20 },
+  nutritionCard: { marginBottom: 18, padding: 21, borderRadius: 26 },
+  heroText: { color: palette.cream },
+  heroHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+  heroMuted: { color: '#C9D8BE' },
+  premiumCard: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 24, padding: 16 },
+  premiumIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: palette.turmeric, alignItems: 'center', justifyContent: 'center' },
+  premiumText: { flex: 1, gap: 3 },
+  premiumBody: { lineHeight: 17 },
   calorieLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
   calorieAmount: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
   remainingBadge: { borderRadius: 15, paddingVertical: 9, paddingHorizontal: 13, alignItems: 'center' },

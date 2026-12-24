@@ -17,7 +17,7 @@ export function OnboardingScreen() {
     <Screen scroll={false}>
       <View style={styles.page}>
         <View style={styles.art}>
-          <View style={styles.artCircle}><Leaf color={palette.forest} size={54} strokeWidth={1.6} /><View style={styles.sparkle}><Sparkles size={18} color={palette.forest} /></View></View>
+          <View style={styles.artCircle}><Leaf color={palette.leafDeep} size={54} strokeWidth={1.6} /><View style={styles.sparkle}><Sparkles size={18} color={palette.forest} /></View></View>
           <View style={styles.artTag}><Heart size={14} color={palette.forest} /><AppText size={11} weight="semibold">Rooted in your routine</AppText></View>
         </View>
         <View style={styles.copy}>
@@ -38,8 +38,8 @@ export function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, justifyContent: 'space-between', paddingVertical: 10 },
-  art: { height: '35%', minHeight: 215, maxHeight: 280, backgroundColor: '#E7EEE3', borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginTop: 5 },
-  artCircle: { width: 142, height: 142, borderRadius: 72, backgroundColor: palette.sage, alignItems: 'center', justifyContent: 'center' },
+  art: { height: '35%', minHeight: 215, maxHeight: 280, backgroundColor: palette.paleAmber, borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginTop: 5 },
+  artCircle: { width: 142, height: 142, borderRadius: 72, backgroundColor: palette.turmeric, alignItems: 'center', justifyContent: 'center' },
   sparkle: { position: 'absolute', top: 18, right: 20 },
   artTag: { position: 'absolute', bottom: 17, right: 17, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: palette.white, padding: 10, borderRadius: 13 },
   copy: { gap: 12, paddingVertical: 12 },

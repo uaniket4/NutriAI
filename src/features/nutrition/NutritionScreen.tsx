@@ -3,7 +3,7 @@ import { Check, Plus } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Button, Card, ProgressBar, SectionHeading } from '@/components/ui';
+import { AppText, Button, Card, Eyebrow, ProgressBar, SectionHeading } from '@/components/ui';
 import { FeedbackState } from '@/components/FeedbackState';
 import { meals as initialMeals, nutrition } from '@/mocks/dashboard';
 import { useAppStore } from '@/state/app-store';
@@ -20,14 +20,14 @@ export function NutritionScreen() {
   return (
     <Screen>
       <View style={styles.heading}>
-        <AppText size={13} muted>{t.today}</AppText>
-        <AppText size={28} weight="bold">{t.foodTitle}</AppText>
+        <Eyebrow>{t.today}</Eyebrow>
+        <AppText variant="title" weight="bold">{t.foodTitle}</AppText>
         <AppText muted>{t.nutritionSubtitle}</AppText>
       </View>
-      <Card style={styles.summary}>
+      <Card style={[styles.summary, { backgroundColor: colors.surfaceWarm }]}>
         <View style={styles.summaryTop}>
           <View><AppText size={12} muted>{t.calories}</AppText><AppText size={34} weight="bold">{nutrition.eaten.toLocaleString()}</AppText></View>
-          <View style={[styles.ring, { borderColor: palette.sage }]}><AppText size={13} weight="bold">62%</AppText></View>
+          <View style={[styles.ring, { borderColor: palette.turmeric, backgroundColor: colors.secondarySoft }]}><AppText size={13} weight="bold">62%</AppText></View>
           <View style={styles.goal}><AppText size={12} muted>{t.dailyGoalLabel}</AppText><AppText weight="semibold">{nutrition.goal.toLocaleString()}</AppText></View>
         </View>
         <ProgressBar value={nutrition.eaten / nutrition.goal} />
@@ -55,13 +55,13 @@ export function NutritionScreen() {
 
 const styles = StyleSheet.create({
   heading: { gap: 5, marginTop: 5, marginBottom: 23 },
-  summary: { padding: 20, marginBottom: 26 },
+  summary: { padding: 21, marginBottom: 26, borderRadius: 26 },
   summaryTop: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
   ring: { width: 56, height: 56, borderRadius: 28, borderWidth: 6, alignItems: 'center', justifyContent: 'center' },
   goal: { marginLeft: 'auto', alignItems: 'flex-end', gap: 4 },
   summaryBottom: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
   mealCard: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 10, padding: 14 },
-  mealIcon: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  mealIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   mealInfo: { flex: 1, gap: 3 },
   addedMeal: { flexDirection: 'row', gap: 12, alignItems: 'center', marginTop: 2, padding: 14 },
   addButton: { marginTop: 15 },

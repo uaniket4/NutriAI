@@ -1,10 +1,11 @@
 import { Link, router } from 'expo-router';
-import { ChevronRight, Languages, LogOut, Moon, ShieldCheck, UserRound } from 'lucide-react-native';
+import { ChevronRight, Crown, Languages, LogOut, Moon, ShieldCheck, UserRound } from 'lucide-react-native';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
 import { useState } from 'react';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Avatar, Card, Divider } from '@/components/ui';
+import { AppText, Avatar, Card, Divider, Eyebrow } from '@/components/ui';
+import { usePremium } from '@/features/premium/premium-store';
 import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
 import { useTheme } from '@/theme/use-theme';
@@ -25,6 +26,7 @@ export function ProfileScreen() {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const languageName = language === 'en' ? 'English' : language === 'hi' ? 'हिन्दी' : 'मराठी';
   const labels = t.profileForm;
+  const { isPremium } = usePremium();
 
   async function changeTheme(value: boolean) {
     setRequestError(null);
@@ -51,14 +53,27 @@ export function ProfileScreen() {
   return (
     <Screen>
       <View style={styles.heading}>
-        <AppText size={13} muted>{labels.yourSpace}</AppText>
-        <AppText size={28} weight="bold">{t.profile}</AppText>
+        <Eyebrow>{labels.yourSpace}</Eyebrow>
+        <AppText variant="title" weight="bold">{t.profile}</AppText>
       </View>
       <Card style={styles.profileCard}>
         <Avatar size={64} />
         <View style={styles.profileInfo}><AppText size={19} weight="bold">{profile?.display_name || session?.user.email || 'NutriAI'}</AppText><AppText size={13} muted>{session?.user.email ?? labels.notProvided}</AppText></View>
         <View style={[styles.memberBadge, { backgroundColor: colors.accentSoft }]}><AppText size={10} weight="semibold">{labels.memberBadge}</AppText></View>
       </Card>
+
+      <Link href="/paywall" asChild>
+        <Pressable accessibilityRole="button" accessibilityLabel={t.premium.goPremium}>
+          <Card style={[styles.premiumCard, { backgroundColor: isPremium ? colors.accentSoft : palette.leaf, borderColor: isPremium ? colors.border : palette.leaf }]}>
+            <View style={styles.premiumIcon}><Crown size={19} color={palette.leafDeep} /></View>
+            <View style={styles.settingText}>
+              <AppText weight="bold" style={isPremium ? undefined : { color: palette.cream }}>{isPremium ? t.premium.premiumActive : t.premium.goPremium}</AppText>
+              <AppText size={12.5} muted={!isPremium} style={isPremium ? undefined : { color: '#C9D8BE' }}>{isPremium ? t.premium.premiumActiveSubtitle : t.premium.goPremiumSubtitle}</AppText>
+            </View>
+            <ChevronRight size={19} color={isPremium ? colors.muted : palette.turmeric} />
+          </Card>
+        </Pressable>
+      </Link>
 
       <AppText size={11} weight="bold" muted style={styles.label}>{t.settings}</AppText>
       <Card style={styles.settingsCard}>
@@ -115,7 +130,9 @@ function Detail({ label, value }: { label: string; value: string }) {
 
 const styles = StyleSheet.create({
   heading: { gap: 5, marginTop: 5, marginBottom: 20 },
-  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 17, marginBottom: 26 },
+  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 17, marginBottom: 16 },
+  premiumCard: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, marginBottom: 26 },
+  premiumIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: palette.turmeric, alignItems: 'center', justifyContent: 'center' },
   profileInfo: { flex: 1, gap: 4 },
   memberBadge: { borderRadius: 9, paddingVertical: 6, paddingHorizontal: 8 },
   label: { letterSpacing: 1.1, marginBottom: 10, marginLeft: 3 },

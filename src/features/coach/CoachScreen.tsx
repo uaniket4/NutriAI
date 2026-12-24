@@ -29,7 +29,7 @@ export function CoachScreen() {
   return (
     <Screen scroll={false}>
       <View style={styles.header}>
-        <View style={styles.headerIcon}><Sparkles size={18} color={palette.forest} /></View>
+        <View style={styles.headerIcon}><Sparkles size={19} color={palette.leafDeep} /></View>
         <View style={styles.headerText}><AppText size={21} weight="bold">{t.coachScreenTitle}</AppText><AppText size={13} muted>{t.coachSubtitle}</AppText></View>
         <Pill>{t.previewTag}</Pill>
       </View>
@@ -72,7 +72,7 @@ export function CoachScreen() {
             style={[styles.input, { color: colors.text }]}
           />
           {value.trim() ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Send message" onPress={() => sendMessage()} style={[styles.sendButton, { backgroundColor: colors.accent }]}><Send size={17} color={palette.white} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Send message" onPress={() => sendMessage()} style={[styles.sendButton, { backgroundColor: colors.spice }]}><Send size={17} color={palette.white} /></Pressable>
           ) : (
             <Pressable accessibilityRole="button" accessibilityLabel={listening ? t.listening : 'Preview voice conversation'} onPress={() => setListening((current) => !current)} style={[styles.micButton, { backgroundColor: listening ? colors.secondary : colors.accent }]}><Mic size={18} color={palette.white} /></Pressable>
           )}
@@ -85,7 +85,7 @@ export function CoachScreen() {
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingTop: 5, paddingBottom: 14 },
-  headerIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: palette.sage, alignItems: 'center', justifyContent: 'center' },
+  headerIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: palette.turmeric, alignItems: 'center', justifyContent: 'center' },
   headerText: { flex: 1, gap: 2 },
   conversation: { flex: 1 },
   messages: { paddingBottom: 12, gap: 15 },
@@ -94,7 +94,7 @@ const styles = StyleSheet.create({
   messageRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '90%' },
   userRow: { alignSelf: 'flex-end' },
   coachIcon: { width: 27, height: 27, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  bubble: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 15, paddingTop: 13, paddingBottom: 9, borderRadius: 19, maxWidth: '94%' },
+  bubble: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 9, borderRadius: 21, borderBottomLeftRadius: 7, maxWidth: '94%' },
   userMessage: { color: palette.white, lineHeight: 22 },
   time: { marginTop: 8, alignSelf: 'flex-end' },
   userTime: { marginTop: 8, alignSelf: 'flex-end', color: '#D5E4D2', fontSize: 10 },
@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
   prompts: { marginBottom: 12, gap: 9 },
   promptList: { gap: 8, paddingRight: 10 },
   prompt: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 9, maxWidth: 230 },
-  composer: { minHeight: 56, borderWidth: 1, borderRadius: 19, flexDirection: 'row', alignItems: 'center', paddingLeft: 15, paddingRight: 6 },
+  composer: { minHeight: 58, borderWidth: 1, borderRadius: 21, flexDirection: 'row', alignItems: 'center', paddingLeft: 15, paddingRight: 6 },
   input: { flex: 1, fontSize: 14, minHeight: 48, paddingVertical: 10 },
   micButton: { width: 43, height: 43, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   sendButton: { width: 43, height: 43, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },

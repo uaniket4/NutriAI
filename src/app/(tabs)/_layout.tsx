@@ -1,4 +1,5 @@
 import { Tabs } from 'expo-router';
+import { StyleSheet } from 'react-native';
 import { Footprints, House, MessageCircle, TrendingUp, Utensils } from 'lucide-react-native';
 
 import { getMessages } from '@/i18n/translations';
@@ -15,13 +16,14 @@ export default function TabLayout() {
       <Tabs
         screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.accent,
+        tabBarActiveTintColor: colors.spice,
         tabBarInactiveTintColor: colors.muted,
         tabBarStyle: {
           backgroundColor: colors.tab,
           borderTopColor: colors.border,
-          paddingTop: 7,
-          paddingBottom: 4,
+          paddingTop: 8,
+          paddingBottom: 6,
+          borderTopWidth: StyleSheet.hairlineWidth,
         },
         tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
         }}

@@ -76,8 +76,8 @@ export function AuthenticationScreen({ mode }: Props) {
     <Screen>
       <View style={styles.page}>
         <View style={styles.header}>
-          <View style={styles.brand}><AppText size={14} weight="bold">NutriAI</AppText></View>
-          <AppText size={29} weight="bold">{isRegister ? t.auth.registerTitle : t.auth.loginTitle}</AppText>
+          <View style={styles.brand}><AppText size={13} weight="bold" style={{ color: '#0E2C1E', letterSpacing: 1.2 }}>NUTRITONE</AppText></View>
+          <AppText variant="title" weight="bold">{isRegister ? t.auth.registerTitle : t.auth.loginTitle}</AppText>
           <AppText muted style={styles.subtitle}>{isRegister ? t.auth.registerDescription : t.auth.loginDescription}</AppText>
         </View>
 
@@ -117,7 +117,7 @@ export function AuthenticationScreen({ mode }: Props) {
 const styles = StyleSheet.create({
   page: { flex: 1, paddingTop: 24 },
   header: { gap: 9, marginBottom: 26 },
-  brand: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: '#B8D9AC', marginBottom: 12 },
+  brand: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: '#E9A13B', marginBottom: 12 },
   subtitle: { lineHeight: 21 },
   notice: { gap: 9, padding: 15, marginBottom: 18 },
   noticeCopy: { lineHeight: 20 },

@@ -2,7 +2,7 @@ import { Footprints, Heart, Moon, Sparkles } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Card, ProgressBar, SectionHeading } from '@/components/ui';
+import { AppText, Card, Eyebrow, ProgressBar, SectionHeading } from '@/components/ui';
 import { activityDays } from '@/mocks/dashboard';
 import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
@@ -19,8 +19,8 @@ export function ActivityScreen() {
 
   return (
     <Screen>
-      <View style={styles.heading}><AppText size={13} muted>{t.today}</AppText><AppText size={28} weight="bold">{t.activityScreenTitle}</AppText><AppText muted>{t.activitySubtitle}</AppText></View>
-      <Card style={styles.hero}>
+      <View style={styles.heading}><Eyebrow>{t.today}</Eyebrow><AppText variant="title" weight="bold">{t.activityScreenTitle}</AppText><AppText muted>{t.activitySubtitle}</AppText></View>
+      <Card style={[styles.hero, { backgroundColor: colors.surfaceWarm }]}>
         <View style={styles.heroTop}><View style={[styles.icon, { backgroundColor: colors.accentSoft }]}><Footprints size={18} color={colors.accent} /></View><AppText size={12} muted>{t.todayMovement}</AppText></View>
         <View style={styles.steps}><AppText size={42} weight="bold">6,240</AppText><AppText size={15} muted>{t.steps}</AppText></View>
         <ProgressBar value={0.72} />
@@ -55,7 +55,7 @@ export function ActivityScreen() {
 
 const styles = StyleSheet.create({
   heading: { gap: 5, marginTop: 5, marginBottom: 22 },
-  hero: { padding: 20, marginBottom: 13 },
+  hero: { padding: 21, marginBottom: 13, borderRadius: 26 },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   icon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   steps: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 15, marginBottom: 10 },
