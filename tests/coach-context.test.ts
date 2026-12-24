@@ -267,7 +267,8 @@ describe('nutrition-coach edge function (static assertions)', () => {
       edgeSource.indexOf('});', edgeSource.indexOf("serviceClient.rpc('record_coach_usage'")),
     );
     expect(recordCall).not.toContain('content');
-    expect(recordCall).not.toContain('prompt');
+    // provider_prompt_tokens is a numeric count, not prompt content.
+    expect(recordCall).not.toMatch(/p_prompt(?!_tokens)|userPrompt|systemPrompt/);
     expect(recordCall).not.toContain('message:');
     // Best-effort: recording is wrapped so failures cannot break chat.
     expect(edgeSource).toContain('usage_record_failed');

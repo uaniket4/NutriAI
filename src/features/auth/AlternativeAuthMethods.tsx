@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-import { AppText, Button, Card, FormField } from '@/components/ui';
+import { AppText, Button, Card, FormField, ScalePressable } from '@/components/ui';
 import { sendPhoneOtp, signInWithOAuth, verifyPhoneOtp } from '@/features/auth/auth-service';
 import { useAppStore } from '@/state/app-store';
 import { getMessages } from '@/i18n/translations';
@@ -39,28 +39,28 @@ export function AlternativeAuthMethods() {
   return (
     <View style={styles.container}>
       <View style={styles.socialButtons}>
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={t.auth.continueWithGoogle}
           accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => void runAuth(() => signInWithOAuth('google'))}
-          style={({ pressed }) => [styles.socialButton, { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed || busy ? 0.7 : 1 }]}
+          style={[styles.socialButton, { backgroundColor: colors.surface, borderColor: colors.border, opacity: busy ? 0.7 : 1 }]}
         >
           <AppText size={16} weight="bold">G</AppText>
           <AppText size={13} weight="semibold">{t.auth.google}</AppText>
-        </Pressable>
-        <Pressable
+        </ScalePressable>
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={t.auth.continueWithFacebook}
           accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => void runAuth(() => signInWithOAuth('facebook'))}
-          style={({ pressed }) => [styles.socialButton, { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed || busy ? 0.7 : 1 }]}
+          style={[styles.socialButton, { backgroundColor: colors.surface, borderColor: colors.border, opacity: busy ? 0.7 : 1 }]}
         >
           <AppText size={16} weight="bold">f</AppText>
           <AppText size={13} weight="semibold">{t.auth.facebook}</AppText>
-        </Pressable>
+        </ScalePressable>
       </View>
 
       <View style={styles.separator}>
@@ -107,15 +107,15 @@ export function AlternativeAuthMethods() {
       />
       {codeSent ? (
         <View style={styles.phoneActions}>
-          <Pressable
+          <ScalePressable
             accessibilityRole="button"
             disabled={busy}
             onPress={() => void runAuth(() => sendPhoneOtp(phone))}
             style={styles.changeNumber}
           >
-            <AppText size={12} weight="semibold" style={{ color: colors.accent }}>{t.auth.resendCode}</AppText>
-          </Pressable>
-          <Pressable
+            <AppText size={12} weight="semibold" style={{ color: colors.accentText }}>{t.auth.resendCode}</AppText>
+          </ScalePressable>
+          <ScalePressable
             accessibilityRole="button"
             disabled={busy}
             onPress={() => {
@@ -125,8 +125,8 @@ export function AlternativeAuthMethods() {
             }}
             style={styles.changeNumber}
           >
-            <AppText size={12} weight="semibold" style={{ color: colors.accent }}>{t.auth.changePhoneNumber}</AppText>
-          </Pressable>
+            <AppText size={12} weight="semibold" style={{ color: colors.accentText }}>{t.auth.changePhoneNumber}</AppText>
+          </ScalePressable>
         </View>
       ) : null}
     </View>
@@ -134,12 +134,12 @@ export function AlternativeAuthMethods() {
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 12, marginTop: 24 },
-  socialButtons: { flexDirection: 'row', gap: 10 },
-  socialButton: { flex: 1, minHeight: 50, borderWidth: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9 },
-  separator: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 5 },
+  container: { gap: 16, marginTop: 24 },
+  socialButtons: { flexDirection: 'row', gap: 12 },
+  socialButton: { flex: 1, minHeight: 52, borderWidth: 1, borderRadius: 16, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
+  separator: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
   separatorLine: { flex: 1, height: StyleSheet.hairlineWidth },
-  error: { borderColor: '#B84D45', padding: 12 },
-  phoneActions: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap' },
-  changeNumber: { alignSelf: 'center', minHeight: 40, justifyContent: 'center', paddingHorizontal: 10 },
+  error: { borderColor: '#B84D45', padding: 16 },
+  phoneActions: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 },
+  changeNumber: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 },
 });

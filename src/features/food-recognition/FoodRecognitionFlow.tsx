@@ -3,7 +3,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
 import { Camera, Check, ImagePlus, Search, Trash2, X } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText, Button, Card, ScalePressable } from '@/components/ui';
@@ -111,6 +111,9 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
   const [searchingMissingFood, setSearchingMissingFood] = useState(false);
   const [groupChoices, setGroupChoices] = useState<Record<string, GroupChoice>>({});
   const [dismissedGroupIds, setDismissedGroupIds] = useState<string[]>([]);
+  // Synchronous guard: `recognizing` state only blocks the next render, so a
+  // rapid double-tap could otherwise submit the same requestId twice.
+  const recognizeInFlight = useRef(false);
 
   type GroupInfo = {
     compositeId: string;
@@ -252,7 +255,8 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
   };
 
   const handleRecognize = async () => {
-    if (!photo || recognizing || !consent || !adultConfirmed) return;
+    if (!photo || recognizing || recognizeInFlight.current || !consent || !adultConfirmed) return;
+    recognizeInFlight.current = true;
     setRecognizing(true);
     setProcessingStage(0);
     setRecognitionError(null);
@@ -292,6 +296,7 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
         setRecognitionError(messages.recognitionFailed);
       }
     } finally {
+      recognizeInFlight.current = false;
       setRecognizing(false);
     }
   };

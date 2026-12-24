@@ -1,4 +1,5 @@
 import { requireSupabase } from '@/lib/supabase';
+import { RequestTimeoutError, withRequestTimeout } from '@/lib/request-timeout';
 import { parseRecognitionApiResponse, type FoodLanguage, type RecognitionApiResponse } from '@/features/food-recognition/recognition-schema';
 import { validateJpegBase64 } from '@/features/food-recognition/image-validation';
 
@@ -36,16 +37,35 @@ export async function recognizeFoods(input: {
     throw new FoodRecognitionError('Choose a valid, smaller meal photo.', 'INVALID_IMAGE');
   }
 
-  const { data, error } = await requireSupabase().functions.invoke<unknown>('recognize-food', {
-    body: {
-      requestId: input.requestId,
-      imageBase64: input.imageBase64,
-      language: input.language,
-      privacyConsent: input.privacyConsent,
-      adultConfirmed: input.adultConfirmed,
-    },
-  });
+  // The edge function allows up to ~90s for provider inference plus catalogue
+  // matching, so the client bound sits above that. The request is idempotent
+  // via requestId + payload fingerprint: a retry after a timeout replays the
+  // stored result or reports the in-flight duplicate instead of re-charging.
+  const REQUEST_TIMEOUT_MS = 120_000;
 
+  let response: { data: unknown; error: { context?: unknown } | null };
+  try {
+    response = await withRequestTimeout(
+      requireSupabase().functions.invoke<unknown>('recognize-food', {
+        body: {
+          requestId: input.requestId,
+          imageBase64: input.imageBase64,
+          language: input.language,
+          privacyConsent: input.privacyConsent,
+          adultConfirmed: input.adultConfirmed,
+        },
+      }),
+      REQUEST_TIMEOUT_MS,
+      'Food recognition timed out. Check your connection and try again.',
+    );
+  } catch (invokeFailure) {
+    if (invokeFailure instanceof RequestTimeoutError) {
+      throw new FoodRecognitionError(invokeFailure.message, 'PROVIDER_UNAVAILABLE');
+    }
+    throw invokeFailure;
+  }
+
+  const { data, error } = response;
   if (error) {
     const context = error.context as { status?: unknown; clone?: unknown; json?: unknown } | null;
     const isResponseLike = typeof context === 'object' && context !== null

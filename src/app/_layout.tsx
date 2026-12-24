@@ -24,8 +24,11 @@ export default function RootLayout() {
           <Stack.Screen name="login" />
           <Stack.Screen name="register" />
           <Stack.Screen name="auth/callback" />
+          <Stack.Screen name="auth/reset-password" />
+          <Stack.Screen name="forgot-password" />
           <Stack.Screen name="language" />
           <Stack.Screen name="onboarding" />
+          <Stack.Screen name="paywall" options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="profile-edit" options={{ animation: 'slide_from_right' }} />

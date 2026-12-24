@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  parseOAuthCallback,
+  parseAuthCallback,
+  validatePasswordReset,
   validatePhoneNumber,
   validatePhoneOtp,
 } from '../src/features/auth/auth-validation';
@@ -23,27 +24,41 @@ describe('phone authentication validation', () => {
   });
 });
 
-describe('OAuth callback parsing', () => {
+describe('authentication callback parsing', () => {
   const redirect = 'nutriai://auth/callback';
 
   it('reads access and refresh tokens from the URL fragment', () => {
-    expect(parseOAuthCallback(
+    expect(parseAuthCallback(
       `${redirect}#access_token=access&refresh_token=refresh`,
       redirect,
+    )).toEqual({ type: 'tokens', accessToken: 'access', refreshToken: 'refresh' });
+
+    const resetRedirect = 'nutriai://auth/reset-password';
+    expect(parseAuthCallback(
+      `${resetRedirect}#access_token=access&refresh_token=refresh&type=recovery`,
+      resetRedirect,
     )).toEqual({ type: 'tokens', accessToken: 'access', refreshToken: 'refresh' });
   });
 
   it('accepts PKCE authorization codes from the URL query', () => {
-    expect(parseOAuthCallback(`${redirect}?code=one-time-code`, redirect))
+    expect(parseAuthCallback(`${redirect}?code=one-time-code`, redirect))
       .toEqual({ type: 'code', code: 'one-time-code' });
   });
 
   it('surfaces provider errors and rejects redirects outside the app callback', () => {
-    expect(() => parseOAuthCallback(`${redirect}#error_description=Access+denied`, redirect))
+    expect(() => parseAuthCallback(`${redirect}#error_description=Access+denied`, redirect))
       .toThrow('Access denied');
-    expect(() => parseOAuthCallback('https://attacker.example/callback?code=secret', redirect))
+    expect(() => parseAuthCallback('https://attacker.example/callback?code=secret', redirect))
       .toThrow('did not match the app callback');
-    expect(() => parseOAuthCallback(redirect, redirect))
+    expect(() => parseAuthCallback(redirect, redirect))
       .toThrow('did not return a valid session');
+  });
+
+  it('validates matching new passwords and rejects mismatched or short passwords', () => {
+    expect(validatePasswordReset('secure123', 'secure123')).toEqual({});
+    expect(validatePasswordReset('short', 'different')).toEqual({
+      password: 'passwordLength',
+      confirmPassword: 'passwordMismatch',
+    });
   });
 });

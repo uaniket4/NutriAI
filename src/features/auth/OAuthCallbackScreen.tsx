@@ -5,7 +5,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/Screen';
 import { AppText, Button, Card } from '@/components/ui';
-import { completeOAuthCallback } from '@/features/auth/auth-service';
+import { completeAuthCallback } from '@/features/auth/auth-service';
 import { useAppStore } from '@/state/app-store';
 import { getMessages } from '@/i18n/translations';
 
@@ -19,7 +19,7 @@ export function OAuthCallbackScreen() {
   useEffect(() => {
     if (!url || processedUrl.current === url) return;
     processedUrl.current = url;
-    void completeOAuthCallback(url).then(
+    void completeAuthCallback(url, Linking.createURL('auth/callback')).then(
       () => router.replace('/'),
       (callbackError: unknown) => setError(
         callbackError instanceof Error ? callbackError.message : t.auth.errors.requestFailed,
@@ -48,6 +48,6 @@ export function OAuthCallbackScreen() {
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16 },
   message: { width: '100%', gap: 12 },
 });

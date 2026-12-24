@@ -1,4 +1,5 @@
 import { requireSupabase } from '@/lib/supabase';
+import { RequestTimeoutError, withRequestTimeout } from '@/lib/request-timeout';
 import type { FoodLanguage } from '@/lib/database.types';
 
 export type CoachErrorCode =
@@ -49,8 +50,28 @@ type InvokeError = {
   context?: unknown;
 };
 
-async function invokeCoach<T>(body: Record<string, unknown>): Promise<T> {
-  const { data, error } = await requireSupabase().functions.invoke<unknown>('nutrition-coach', { body });
+// 'send' and legacy 'chat' run a full provider inference server-side (up to
+// ~60s) before responding, so they get a longer bound. All other actions are
+// quick RPCs. Every call is idempotent via client_message_id / conversation
+// semantics, so a client-side timeout is safe to retry.
+const DEFAULT_TIMEOUT_MS = 20_000;
+const INFERENCE_TIMEOUT_MS = 90_000;
+
+async function invokeCoach<T>(body: Record<string, unknown>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+  let result: { data: unknown; error: unknown };
+  try {
+    result = await withRequestTimeout(
+      requireSupabase().functions.invoke<unknown>('nutrition-coach', { body }),
+      timeoutMs,
+      'The coach request timed out. Check your connection and try again.',
+    );
+  } catch (error) {
+    if (error instanceof RequestTimeoutError) {
+      throw new CoachError(error.message, 'PROVIDER_UNAVAILABLE');
+    }
+    throw error;
+  }
+  const { data, error } = result;
   if (error) {
     throw await toCoachError(error as InvokeError);
   }
@@ -159,7 +180,7 @@ export async function sendMessage(input: {
     client_message_id: input.clientMessageId,
     message: trimmed,
     language: input.language,
-  });
+  }, INFERENCE_TIMEOUT_MS);
 
   const messageId = typeof data.message_id === 'string' ? data.message_id : '';
   if (data.status === 'completed' && typeof data.reply === 'string' && data.reply.trim()) {
@@ -182,7 +203,7 @@ export async function askCoach(input: {
   const data = await invokeCoach<{ reply?: unknown }>({
     message: input.message.trim(),
     language: input.language,
-  });
+  }, INFERENCE_TIMEOUT_MS);
   if (typeof data.reply !== 'string' || data.reply.trim().length === 0) {
     throw new CoachError('The coach returned no answer.', 'UNKNOWN');
   }

@@ -10,6 +10,7 @@ import {
   type CoachMealItem,
   type CoachProfile,
 } from '../../../src/features/coach/coach-context.ts';
+import { extractProviderUsage, type ProviderUsage } from '../../../src/lib/provider-usage.ts';
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -306,7 +307,7 @@ async function generateCoachReply(
   userPrompt: string,
   accountId: string,
   apiToken: string,
-): Promise<string> {
+): Promise<{ reply: string; usage: ProviderUsage | null }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
   try {
@@ -354,7 +355,7 @@ async function generateCoachReply(
     if (message.length > MAX_MODEL_OUTPUT_CHARS) {
       throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'The coach returned an invalid response.');
     }
-    return message.trim();
+    return { reply: message.trim(), usage: extractProviderUsage(body) };
   } catch (error) {
     if (error instanceof EdgeRequestError) throw error;
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -397,6 +398,7 @@ async function recordCoachUsage(
     status: UsageStatus;
     latencyMs?: number | null;
     errorCategory?: string | null;
+    usage?: ProviderUsage | null;
   },
 ): Promise<void> {
   try {
@@ -408,6 +410,9 @@ async function recordCoachUsage(
       p_status: event.status,
       p_latency_ms: event.latencyMs ?? null,
       p_error_category: event.errorCategory ?? null,
+      p_provider_prompt_tokens: event.usage?.promptTokens ?? null,
+      p_provider_completion_tokens: event.usage?.completionTokens ?? null,
+      p_provider_neurons: event.usage?.neurons ?? null,
     });
     if (error) {
       console.error(JSON.stringify({ event: 'nutrition_coach.usage_record_failed', error: error.message }));
@@ -446,7 +451,7 @@ async function handleStatelessChat(
       const today = todayUtc();
       const { profile, items, catalogueFoods } = await loadCoachData(userClient, userId, today, input.language);
       const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
-      const reply = await generateCoachReply(
+      const { reply, usage } = await generateCoachReply(
         buildCoachSystemPrompt(input.language),
         buildCoachUserPrompt(context, input.message),
         accountId,
@@ -456,6 +461,7 @@ async function handleStatelessChat(
         userId,
         status: 'completed',
         latencyMs: Date.now() - startedAt,
+        usage,
       });
       console.log(JSON.stringify({ event: 'nutrition_coach.reply', userId, language: input.language, daysLogged: context.daysLogged }));
       return jsonResponse({ reply }, 200);
@@ -473,7 +479,7 @@ async function handleStatelessChat(
   const today = todayUtc();
   const { profile, items, catalogueFoods } = await loadCoachData(userClient, userId, today, input.language);
   const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
-  const reply = await generateCoachReply(
+  const { reply } = await generateCoachReply(
     buildCoachSystemPrompt(input.language),
     buildCoachUserPrompt(context, input.message),
     accountId,
@@ -620,6 +626,7 @@ async function handlePersistentSend(
   // 8-11. Rebuild authoritative nutrition context + bounded history, infer.
   const inferenceStartedAt = Date.now();
   let reply: string;
+  let providerUsage: ProviderUsage | null = null;
   try {
     const today = todayUtc();
     const [{ profile, items, catalogueFoods }, historyRows] = await Promise.all([
@@ -627,12 +634,14 @@ async function handlePersistentSend(
       fetchConversationHistory(userClient, input.conversationId, messageId),
     ]);
     const context = buildCoachContext({ today, language: input.language, profile, items, catalogueFoods });
-    reply = await generateCoachReply(
+    const generated = await generateCoachReply(
       buildCoachSystemPrompt(input.language),
       buildCoachConversationPrompt(context, historyRows, input.message),
       accountId,
       apiToken,
     );
+    reply = generated.reply;
+    providerUsage = generated.usage;
   } catch (error) {
     await recordCoachUsage(serviceClient, {
       userId,
@@ -674,6 +683,7 @@ async function handlePersistentSend(
       messageId,
       status: 'persist_failed',
       latencyMs: Date.now() - inferenceStartedAt,
+      usage: providerUsage,
     });
     throw new EdgeRequestError(503, 'PERSISTENCE_FAILED', 'The coach answered but could not save the reply. Please retry.');
   }
@@ -684,6 +694,7 @@ async function handlePersistentSend(
     messageId,
     status: 'completed',
     latencyMs: Date.now() - inferenceStartedAt,
+    usage: providerUsage,
   });
   console.log(JSON.stringify({
     event: 'nutrition_coach.persistent_reply',

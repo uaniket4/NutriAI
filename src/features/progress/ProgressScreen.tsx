@@ -11,6 +11,8 @@ import { palette } from '@/theme/palette';
 
 export function ProgressScreen() {
   const colors = useTheme();
+  const isDark = useAppStore((state) => state.theme === 'dark');
+  const onAccent = palette.ink;
   const t = getMessages(useAppStore((state) => state.language));
 
   return (
@@ -19,7 +21,7 @@ export function ProgressScreen() {
       <Card style={styles.streakCard}>
         <View style={[styles.flame, { backgroundColor: colors.accentSoft }]}><Flame color={colors.accent} size={21} /></View>
         <View style={styles.streakText}><AppText size={12} muted>YOUR CURRENT STREAK</AppText><AppText size={25} weight="bold">6 days</AppText></View>
-        <View style={styles.streakBadge}><AppText size={11} weight="semibold">Lovely work</AppText></View>
+        <View style={[styles.streakBadge, { backgroundColor: isDark ? colors.accentSoft : palette.paleAmber }]}><AppText size={11} weight="semibold">Lovely work</AppText></View>
       </Card>
 
       <SectionHeading title={t.weeklyProgress} />
@@ -27,7 +29,7 @@ export function ProgressScreen() {
         <View style={styles.weekChart}>
           {activityDays.map((day, index) => (
             <View key={`${day.label}-${index}`} style={styles.day}>
-              <View style={[styles.dayCheck, { backgroundColor: day.value > 0.4 ? colors.accent : colors.track }]}>{day.value > 0.4 ? <Check size={13} color={palette.white} /> : null}</View>
+              <View style={[styles.dayCheck, { backgroundColor: day.value > 0.4 ? colors.accent : colors.track }]}>{day.value > 0.4 ? <Check size={14} color={onAccent} /> : null}</View>
               <AppText size={11} muted>{day.label}</AppText>
             </View>
           ))}
@@ -53,23 +55,23 @@ export function ProgressScreen() {
 }
 
 const styles = StyleSheet.create({
-  heading: { gap: 5, marginTop: 5, marginBottom: 22 },
-  streakCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 25, padding: 16 },
-  flame: { width: 47, height: 47, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  streakText: { flex: 1, gap: 3 },
-  streakBadge: { backgroundColor: palette.paleAmber, paddingVertical: 7, paddingHorizontal: 9, borderRadius: 11 },
-  weekCard: { padding: 18, marginBottom: 14 },
-  weekChart: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 18 },
-  day: { alignItems: 'center', gap: 7 },
-  dayCheck: { width: 29, height: 29, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  weekCaption: { textAlign: 'center', marginTop: 10 },
-  metrics: { flexDirection: 'row', gap: 10, marginBottom: 24 },
-  metricCard: { flex: 1, padding: 15, gap: 6 },
-  metricHeader: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 },
-  weightCard: { padding: 18 },
+  heading: { gap: 4, marginTop: 8, marginBottom: 24 },
+  streakCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 24, padding: 20 },
+  flame: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  streakText: { flex: 1, gap: 4 },
+  streakBadge: { backgroundColor: palette.paleAmber, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12 },
+  weekCard: { padding: 20, marginBottom: 16 },
+  weekChart: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 16 },
+  day: { alignItems: 'center', gap: 8 },
+  dayCheck: { width: 32, height: 32, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  weekCaption: { textAlign: 'center', marginTop: 12 },
+  metrics: { flexDirection: 'row', gap: 12, marginBottom: 24 },
+  metricCard: { flex: 1, padding: 16, gap: 8 },
+  metricHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  weightCard: { padding: 20 },
   weightTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  change: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 10, gap: 3 },
-  chartLine: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 17 },
+  change: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 12, gap: 4 },
+  chartLine: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 16 },
   lineSegment: { flex: 1, height: 2 },
-  disclaimer: { marginTop: 15, textAlign: 'center' },
+  disclaimer: { marginTop: 16, textAlign: 'center' },
 });

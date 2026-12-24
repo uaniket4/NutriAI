@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 
 import { useAppStore } from '@/state/app-store';
+import { resetUserDataStores } from '@/state/user-data-reset';
 import { fetchProfile, type UserProfile } from '@/features/profile/profile-service';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
@@ -29,6 +30,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [error, setError] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
   const profileRequestId = useRef(0);
+  const lastUserIdRef = useRef<string | null | undefined>(undefined);
   const authLoading = !preferencesHydrated || (isSupabaseConfigured && sessionLoading);
   const profileLoading = authLoading || (Boolean(session) && isProfileLoading);
 
@@ -40,6 +42,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
     let active = true;
     const { data: { subscription } } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
+      // Whenever the authenticated identity changes — sign-out or a different
+      // account signing in — drop all user-scoped in-memory state so the
+      // previous user's meals, coach conversations and messages can never be
+      // displayed to the next session.
+      const nextUserId = nextSession?.user.id ?? null;
+      if (lastUserIdRef.current !== undefined && nextUserId !== lastUserIdRef.current) {
+        resetUserDataStores();
+      }
+      lastUserIdRef.current = nextUserId;
       if (event === 'INITIAL_SESSION') return;
       if (event === 'SIGNED_OUT') {
         profileRequestId.current += 1;

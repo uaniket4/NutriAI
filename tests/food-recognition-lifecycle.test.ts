@@ -183,6 +183,18 @@ describe('edge function lifecycle handling (static)', () => {
     expect(catchIndex).toBeGreaterThan(identifyIndex);
   });
 
+  it('releases the claim when catalogue matching fails before persistence', () => {
+    // Provider inference succeeded but nothing was persisted, so the claim is
+    // safe to release exactly like a provider failure — the same requestId can
+    // be retried immediately instead of waiting for the stale-claim window.
+    const occurrences = edgeSource.match(/releaseRecognitionClaim\(serviceClient/g) ?? [];
+    expect(occurrences.length).toBeGreaterThanOrEqual(2);
+    const matchIndex = edgeSource.indexOf('await matchCatalogueCandidates(');
+    const releaseAfterMatch = edgeSource.indexOf('releaseRecognitionClaim(serviceClient', matchIndex);
+    expect(matchIndex).toBeGreaterThan(-1);
+    expect(releaseAfterMatch).toBeGreaterThan(matchIndex);
+  });
+
   it('marks persistence failures for reconciliation instead of silently succeeding', () => {
     expect(edgeSource).toContain('persistRecognitionResult');
     expect(edgeSource).toContain('food_recognition.persistence_failed');

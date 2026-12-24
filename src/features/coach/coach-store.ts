@@ -38,6 +38,7 @@ type CoachState = {
   send: (content: string, language: FoodLanguage) => Promise<void>;
   retry: (clientMessageId: string, language: FoodLanguage) => Promise<void>;
   refreshMessages: () => Promise<void>;
+  reset: () => void;
 };
 
 const POLL_INTERVAL_MS = 3_000;
@@ -85,11 +86,18 @@ export const useCoachStore = create<CoachState>()((set, get) => {
         && !message.id.startsWith('local-'),
     );
     if (inFlight) {
-      pollForReply(conversationId, inFlight.id, token, Date.now() + POLL_TIMEOUT_MS);
+      pollForReply(conversationId, inFlight.clientMessageId ?? inFlight.id, token, Date.now() + POLL_TIMEOUT_MS);
     }
   }
 
-  function pollForReply(conversationId: string, userMessageId: string, token: number, deadline: number) {
+  // Resolves the persisted user row by its client_message_id so polling keeps
+  // working even when the optimistic local row was never replaced by a server
+  // row (e.g. the post-'processing' refresh failed transiently).
+  function findUserRow(rows: CoachMessageRecord[], key: string) {
+    return rows.find((row) => row.client_message_id === key || row.id === key);
+  }
+
+  function pollForReply(conversationId: string, messageKey: string, token: number, deadline: number) {
     stopPolling();
     const tick = async () => {
       if (token !== selectionToken || get().activeConversationId !== conversationId) return;
@@ -98,8 +106,9 @@ export const useCoachStore = create<CoachState>()((set, get) => {
         if (token !== selectionToken || get().activeConversationId !== conversationId) return;
         const ui = rows.map(toUiMessage);
         set({ messages: ui });
-        const userRow = rows.find((row) => row.id === userMessageId);
-        const replied = rows.some(
+        const userRow = findUserRow(rows, messageKey);
+        const userMessageId = userRow?.id;
+        const replied = Boolean(userMessageId) && rows.some(
           (row) => row.role === 'assistant'
             && row.status === 'completed'
             && row.response_to_message_id === userMessageId,
@@ -125,8 +134,9 @@ export const useCoachStore = create<CoachState>()((set, get) => {
           const rows = await getMessages(conversationId);
           if (token !== selectionToken || get().activeConversationId !== conversationId) return;
           const ui = rows.map(toUiMessage);
-          const userRow = rows.find((row) => row.id === userMessageId);
-          const replied = rows.some(
+          const userRow = findUserRow(rows, messageKey);
+          const userMessageId = userRow?.id;
+          const replied = Boolean(userMessageId) && rows.some(
             (row) => row.role === 'assistant'
               && row.status === 'completed'
               && row.response_to_message_id === userMessageId,
@@ -134,7 +144,7 @@ export const useCoachStore = create<CoachState>()((set, get) => {
           const stuck = !replied && userRow
             && (userRow.status === 'pending' || userRow.status === 'processing');
           set({
-            messages: stuck
+            messages: stuck && userMessageId
               ? ui.map((message) => (message.id === userMessageId ? { ...message, status: 'failed' as const } : message))
               : ui,
           });
@@ -155,6 +165,15 @@ export const useCoachStore = create<CoachState>()((set, get) => {
     language: FoodLanguage,
     token: number,
   ) {
+    // Store-level guard: while any user message is in flight, additional
+    // sends would mint new client_message_ids and trigger duplicate inference
+    // and quota consumption. The composer is disabled in this state too.
+    const busy = get().messages.some(
+      (message) => message.role === 'user'
+        && (message.status === 'pending' || message.status === 'processing'),
+    );
+    if (busy) return;
+
     const optimistic: CoachUiMessage = {
       id: `local-${clientMessageId}`,
       clientMessageId,
@@ -189,12 +208,10 @@ export const useCoachStore = create<CoachState>()((set, get) => {
         }));
         return;
       }
-      // processing: replace optimistic row id once server rows arrive, then poll.
+      // processing: refresh server rows, then poll by client_message_id so a
+      // transient refresh failure cannot strand the reply lookup.
       await refreshMessagesFor(conversationId, token);
-      const serverUser = get().messages.find((message) => message.clientMessageId === clientMessageId);
-      if (serverUser) {
-        pollForReply(conversationId, serverUser.id, token, Date.now() + POLL_TIMEOUT_MS);
-      }
+      pollForReply(conversationId, clientMessageId, token, Date.now() + POLL_TIMEOUT_MS);
     } catch (error) {
       if (token !== selectionToken || get().activeConversationId !== conversationId) return;
       set((state) => ({
@@ -280,6 +297,19 @@ export const useCoachStore = create<CoachState>()((set, get) => {
       const token = selectionToken;
       await refreshMessagesFor(conversationId, token);
       resumePollingIfNeeded(conversationId, token);
+    },
+
+    reset: () => {
+      selectionToken += 1;
+      stopPolling();
+      set({
+        conversations: [],
+        conversationsLoading: false,
+        activeConversationId: null,
+        messages: [],
+        messagesLoading: false,
+        sendError: null,
+      });
     },
   };
 });

@@ -84,9 +84,14 @@ export function FoodSearchExperience() {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editQuantityText, setEditQuantityText] = useState('');
   const [mutatingItemId, setMutatingItemId] = useState<string | null>(null);
+  const mutatingRef = useRef<Set<string>>(new Set());
   const [itemMutationError, setItemMutationError] = useState<string | null>(null);
   const saveIdempotencyKey = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  // Keys are namespaced per operation: reusing one key across update and
+  // delete would make the server reject the second call as a payload conflict.
   const itemIdempotencyKeys = useRef(new Map<string, string>());
+  const itemKey = (operation: 'update' | 'delete', itemId: string) => `${operation}:${itemId}`;
   const searchRequestId = useRef(0);
   const {
     selectedDate,
@@ -252,8 +257,9 @@ export function FoodSearchExperience() {
   };
 
   const handleAddMeal = async () => {
-    if (!selectedFood || !quantity || saving) return;
+    if (!selectedFood || !quantity || saving || savingRef.current) return;
 
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSaveSuccess(null);
@@ -275,6 +281,7 @@ export function FoodSearchExperience() {
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : t.saveMealError);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -286,42 +293,50 @@ export function FoodSearchExperience() {
       return;
     }
 
+    if (mutatingRef.current.has(itemId)) return;
+    mutatingRef.current.add(itemId);
     setMutatingItemId(itemId);
     setItemMutationError(null);
     try {
-      const idempotencyKey = itemIdempotencyKeys.current.get(itemId) ?? createIdempotencyKey();
-      itemIdempotencyKeys.current.set(itemId, idempotencyKey);
+      const key = itemKey('update', itemId);
+      const idempotencyKey = itemIdempotencyKeys.current.get(key) ?? createIdempotencyKey();
+      itemIdempotencyKeys.current.set(key, idempotencyKey);
       await updateMealItem({
         idempotencyKey,
         itemId,
         quantityGrams: quantity,
       });
-      itemIdempotencyKeys.current.delete(itemId);
+      itemIdempotencyKeys.current.delete(key);
       setEditingItemId(null);
       setEditQuantityText('');
       await refreshDailyMeals();
     } catch (error) {
       setItemMutationError(error instanceof Error ? error.message : t.saveMealError);
     } finally {
+      mutatingRef.current.delete(itemId);
       setMutatingItemId(null);
     }
   };
 
   const handleDeleteItem = async (itemId: string) => {
+    if (mutatingRef.current.has(itemId)) return;
+    mutatingRef.current.add(itemId);
     setMutatingItemId(itemId);
     setItemMutationError(null);
     try {
-      const idempotencyKey = itemIdempotencyKeys.current.get(itemId) ?? createIdempotencyKey();
-      itemIdempotencyKeys.current.set(itemId, idempotencyKey);
+      const key = itemKey('delete', itemId);
+      const idempotencyKey = itemIdempotencyKeys.current.get(key) ?? createIdempotencyKey();
+      itemIdempotencyKeys.current.set(key, idempotencyKey);
       await deleteMealItem({
         idempotencyKey,
         itemId,
       });
-      itemIdempotencyKeys.current.delete(itemId);
+      itemIdempotencyKeys.current.delete(key);
       await refreshDailyMeals();
     } catch (error) {
       setItemMutationError(error instanceof Error ? error.message : t.saveMealError);
     } finally {
+      mutatingRef.current.delete(itemId);
       setMutatingItemId(null);
     }
   };
@@ -644,7 +659,7 @@ export function FoodSearchExperience() {
                                 value={editQuantityText}
                                 onChangeText={(value) => {
                                   setEditQuantityText(value);
-                                  itemIdempotencyKeys.current.delete(item.id);
+                                  itemIdempotencyKeys.current.delete(itemKey('update', item.id));
                                 }}
                                 keyboardType="decimal-pad"
                                 inputMode="decimal"

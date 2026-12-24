@@ -302,6 +302,14 @@ export type Database = {
         };
         Returns: MealMutationResult;
       };
+      export_own_data: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      delete_own_account: {
+        Args: Record<string, never>;
+        Returns: null;
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

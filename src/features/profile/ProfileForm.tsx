@@ -136,7 +136,7 @@ export function ProfileForm({ mode, onSaved }: { mode: 'setup' | 'edit'; onSaved
       await refreshProfile();
       setSaved(true);
       if (mode === 'setup' && isProfileComplete(profileFromValues(values))) {
-        router.replace('/(tabs)/home');
+        router.replace('/paywall');
       } else {
         onSaved?.();
       }
@@ -169,7 +169,7 @@ export function ProfileForm({ mode, onSaved }: { mode: 'setup' | 'edit'; onSaved
         <FormField label={labels.exclusions} value={values.exclusions} onChangeText={(value) => update('exclusions', value)} placeholder={labels.listHint} autoCapitalize="sentences" error={fieldError('exclusions')} />
       </View>
       <AppText size={12} muted style={styles.sexNote}>{labels.optionalSex}</AppText>
-      {saved ? <AppText size={13} style={[styles.success, { color: colors.accent }]}>{labels.profileSaved}</AppText> : null}
+      {saved ? <AppText size={13} style={[styles.success, { color: colors.accentText }]}>{labels.profileSaved}</AppText> : null}
       <Button title={busy ? labels.saving : mode === 'setup' ? labels.save : labels.saveChanges} disabled={busy} accessibilityState={{ busy, disabled: busy }} onPress={() => void submit()} style={styles.submit} />
     </Screen>
   );
@@ -187,17 +187,17 @@ function profileFromValues(values: ProfileFormValues) {
 }
 
 const styles = StyleSheet.create({
-  header: { gap: 7, marginTop: 6, marginBottom: 21 },
+  header: { gap: 8, marginTop: 8, marginBottom: 24 },
   description: { lineHeight: 20 },
-  form: { gap: 17 },
+  form: { gap: 16 },
   row: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   halfField: { flex: 1 },
-  group: { gap: 9 },
+  group: { gap: 8 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  choice: { minHeight: 40, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9, justifyContent: 'center' },
+  choice: { minHeight: 44, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, justifyContent: 'center' },
   errorText: { color: '#B84D45' },
   errorCard: { borderColor: '#B84D45', marginBottom: 16 },
-  sexNote: { lineHeight: 18, marginTop: 17 },
-  success: { marginTop: 13, textAlign: 'center' },
-  submit: { marginTop: 15, marginBottom: 25 },
+  sexNote: { lineHeight: 20, marginTop: 16 },
+  success: { marginTop: 16, textAlign: 'center' },
+  submit: { marginTop: 16, marginBottom: 24 },
 });

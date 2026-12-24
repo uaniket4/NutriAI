@@ -1,5 +1,5 @@
-export type AuthFormErrorCode = 'nameLength' | 'invalidEmail' | 'passwordRequired' | 'passwordLength';
-export type AuthFormErrors = Partial<Record<'displayName' | 'email' | 'password', AuthFormErrorCode>>;
+export type AuthFormErrorCode = 'nameLength' | 'invalidEmail' | 'passwordRequired' | 'passwordLength' | 'passwordMismatch';
+export type AuthFormErrors = Partial<Record<'displayName' | 'email' | 'password' | 'confirmPassword', AuthFormErrorCode>>;
 
 export function validateEmail(email: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -20,6 +20,13 @@ export function validateRegistration(displayName: string, email: string, passwor
   return errors;
 }
 
+export function validatePasswordReset(password: string, confirmPassword: string): AuthFormErrors {
+  const errors: AuthFormErrors = {};
+  if (password.length < 8) errors.password = 'passwordLength';
+  if (password !== confirmPassword) errors.confirmPassword = 'passwordMismatch';
+  return errors;
+}
+
 export function validatePhoneNumber(phone: string) {
   return /^\+[1-9]\d{7,14}$/.test(phone.trim());
 }
@@ -28,18 +35,18 @@ export function validatePhoneOtp(code: string) {
   return /^\d{6}$/.test(code.trim());
 }
 
-export type OAuthCallback =
+export type AuthCallback =
   | { type: 'tokens'; accessToken: string; refreshToken: string }
   | { type: 'code'; code: string };
 
-export function parseOAuthCallback(url: string, expectedRedirectTo: string): OAuthCallback {
+export function parseAuthCallback(url: string, expectedRedirectTo: string): AuthCallback {
   let callbackUrl: URL;
   let redirectUrl: URL;
   try {
     callbackUrl = new URL(url);
     redirectUrl = new URL(expectedRedirectTo);
   } catch {
-    throw new Error('The sign-in redirect URL is invalid.');
+    throw new Error('The authentication redirect URL is invalid.');
   }
   if (
     callbackUrl.protocol !== redirectUrl.protocol ||
@@ -47,7 +54,7 @@ export function parseOAuthCallback(url: string, expectedRedirectTo: string): OAu
     callbackUrl.port !== redirectUrl.port ||
     callbackUrl.pathname !== redirectUrl.pathname
   ) {
-    throw new Error('The sign-in redirect did not match the app callback.');
+    throw new Error('The authentication redirect did not match the app callback.');
   }
 
   const hashParams = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
@@ -64,5 +71,5 @@ export function parseOAuthCallback(url: string, expectedRedirectTo: string): OAu
   if (accessToken && refreshToken) {
     return { type: 'tokens', accessToken, refreshToken };
   }
-  throw new Error('The sign-in provider did not return a valid session.');
+  throw new Error('The authentication provider did not return a valid session.');
 }

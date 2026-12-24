@@ -9,6 +9,7 @@ import {
   type RecognitionItem,
 } from '../../../src/features/food-recognition/recognition-schema.ts';
 import { computeRecognitionFingerprint } from '../../../src/features/food-recognition/request-fingerprint.ts';
+import { extractProviderUsage, type ProviderUsage } from '../../../src/lib/provider-usage.ts';
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -147,7 +148,7 @@ async function identifyFoods(
   language: FoodLanguage,
   accountId: string,
   apiToken: string,
-): Promise<RecognitionItem[]> {
+): Promise<{ items: RecognitionItem[]; usage: ProviderUsage | null }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 90_000);
   try {
@@ -191,6 +192,7 @@ async function identifyFoods(
     }
 
     const responseBody: unknown = await response.json();
+    const providerUsage = extractProviderUsage(responseBody);
     const rawOutput = extractModelOutput(responseBody);
     let decoded: unknown;
     if (typeof rawOutput === 'string') {
@@ -202,7 +204,7 @@ async function identifyFoods(
     } else {
       decoded = rawOutput;
     }
-    return parseRecognitionModelOutput(decoded);
+    return { items: parseRecognitionModelOutput(decoded), usage: providerUsage };
   } catch (error) {
     if (error instanceof EdgeRequestError) throw error;
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -318,6 +320,59 @@ function isV2ClaimError(error: { code?: string } | null): boolean {
   return error?.code === 'PGRST202';
 }
 
+function providerErrorCategory(error: unknown): 'provider_timeout' | 'provider_error' {
+  return error instanceof EdgeRequestError && error.status === 504
+    ? 'provider_timeout'
+    : 'provider_error';
+}
+
+type RecognitionUsageEvent = {
+  userId: string;
+  requestId: string;
+  status: string;
+  latencyMs: number;
+  errorCategory?: string | null;
+  usage?: ProviderUsage | null;
+};
+
+// Best-effort telemetry write. A failure here must never fail the request or
+// affect quota enforcement — it is logged and dropped.
+async function recordRecognitionUsage(
+  serviceClient: ServiceClient,
+  event: RecognitionUsageEvent,
+): Promise<void> {
+  try {
+    const { error } = await serviceClient.rpc('record_food_recognition_usage', {
+      p_user_id: event.userId,
+      p_request_id: event.requestId,
+      p_model: MODEL,
+      p_status: event.status,
+      p_latency_ms: Math.max(0, Math.round(event.latencyMs)),
+      p_error_category: event.errorCategory ?? null,
+      p_provider_prompt_tokens: event.usage?.promptTokens ?? null,
+      p_provider_completion_tokens: event.usage?.completionTokens ?? null,
+      p_provider_neurons: event.usage?.neurons ?? null,
+    });
+    if (error) {
+      console.error(JSON.stringify({
+        event: 'food_recognition.usage_record_failed',
+        requestId: event.requestId,
+        userId: event.userId,
+        status: event.status,
+        error: error.message,
+      }));
+    }
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: 'food_recognition.usage_record_failed',
+      requestId: event.requestId,
+      userId: event.userId,
+      status: event.status,
+      error: error instanceof Error ? error.message : 'unknown',
+    }));
+  }
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -327,6 +382,7 @@ Deno.serve(async (request: Request) => {
   }
 
   try {
+    const startedAt = Date.now();
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -365,6 +421,18 @@ Deno.serve(async (request: Request) => {
       }));
     }
 
+    const trackUsage = serviceClient
+      ? (status: string, errorCategory?: string | null, usage?: ProviderUsage | null) =>
+        recordRecognitionUsage(serviceClient, {
+          userId,
+          requestId: input.requestId,
+          status,
+          latencyMs: Date.now() - startedAt,
+          errorCategory,
+          usage,
+        })
+      : async () => {};
+
     const fingerprint = await computeRecognitionFingerprint({
       imageBase64: input.imageBase64,
       language: input.language,
@@ -381,6 +449,7 @@ Deno.serve(async (request: Request) => {
       if (v2Error && isV2ClaimError(v2Error)) {
         useLegacyClaim = true;
       } else if (v2Error) {
+        await trackUsage('quota_unavailable', 'claim_rpc_error');
         throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'Daily recognition limits could not be checked.');
       } else if (isRecord(v2Data)) {
         claim = {
@@ -395,53 +464,82 @@ Deno.serve(async (request: Request) => {
         p_request_id: input.requestId,
       });
       if (claimError) {
+        await trackUsage('quota_unavailable', 'claim_rpc_error');
         throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'Daily recognition limits could not be checked.');
       }
       if (claimStatus === 'limit') {
+        await trackUsage('rate_limited', 'daily_limit');
         throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used both food recognitions available today.');
       }
       if (claimStatus === 'duplicate') {
+        await trackUsage('duplicate_processing', 'duplicate_request');
         throw new EdgeRequestError(409, 'DUPLICATE_REQUEST', 'This photo request was already submitted. Start a new attempt.');
       }
       if (claimStatus !== 'accepted') {
+        await trackUsage('provider_error', 'unexpected_claim_status');
         throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'Food recognition could not be started.');
       }
     } else if (claim) {
       if (claim.status === 'limit') {
+        await trackUsage('rate_limited', 'daily_limit');
         throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used both food recognitions available today.');
       }
       if (claim.status === 'duplicate') {
+        await trackUsage('duplicate_processing', 'duplicate_request');
         throw new EdgeRequestError(409, 'DUPLICATE_REQUEST', 'This photo request was already submitted. Start a new attempt.');
       }
       if (claim.status === 'conflict') {
+        await trackUsage('conflict', 'payload_fingerprint_mismatch');
         throw new EdgeRequestError(409, 'REQUEST_CONFLICT', 'This request ID was already used with different photo data. Start a new attempt.');
       }
       if (claim.status === 'reconciliation') {
+        await trackUsage('reconciliation', 'needs_reconciliation');
         throw new EdgeRequestError(409, 'RECONCILIATION_REQUIRED', 'This request is being reviewed. Please try again later or start a new attempt.');
       }
       if (claim.status === 'completed') {
+        await trackUsage('replay', 'completed_replay');
         return jsonResponse(claim.result ?? { items: [] }, 200);
       }
       if (claim.status !== 'accepted') {
+        await trackUsage('provider_error', 'unexpected_claim_status');
         throw new EdgeRequestError(503, 'PROVIDER_UNAVAILABLE', 'Food recognition could not be started.');
       }
     }
 
+    let providerUsage: ProviderUsage | null = null;
     let recognizedItems: RecognitionItem[];
     try {
-      recognizedItems = await identifyFoods(
+      const identified = await identifyFoods(
         input.imageBase64,
         input.language,
         cloudflareAccountId,
         cloudflareApiToken,
       );
+      recognizedItems = identified.items;
+      providerUsage = identified.usage;
     } catch (error) {
+      await trackUsage(
+        providerErrorCategory(error),
+        error instanceof EdgeRequestError ? error.code : 'unknown_error',
+      );
       if (serviceClient && !useLegacyClaim) {
         await releaseRecognitionClaim(serviceClient, input.requestId, userId);
       }
       throw error;
     }
-    const items = await matchCatalogueCandidates(supabase, recognizedItems, input.language);
+    let items: Awaited<ReturnType<typeof matchCatalogueCandidates>>;
+    try {
+      items = await matchCatalogueCandidates(supabase, recognizedItems, input.language);
+    } catch (error) {
+      // Catalogue matching failed after inference but before anything was
+      // persisted: safe to release the claim so the same requestId can be
+      // retried immediately instead of waiting out the stale-claim window.
+      await trackUsage('provider_error', 'catalogue_match');
+      if (serviceClient && !useLegacyClaim) {
+        await releaseRecognitionClaim(serviceClient, input.requestId, userId);
+      }
+      throw error;
+    }
     const result = { items };
 
     if (serviceClient && !useLegacyClaim) {
@@ -452,8 +550,13 @@ Deno.serve(async (request: Request) => {
           requestId: input.requestId,
           userId,
         }));
+        await trackUsage('persist_failed', 'result_persist');
         await markNeedsReconciliation(serviceClient, input.requestId, userId);
+      } else {
+        await trackUsage('completed', null, providerUsage);
       }
+    } else {
+      await trackUsage('completed', null, providerUsage);
     }
 
     return jsonResponse(result, 200);

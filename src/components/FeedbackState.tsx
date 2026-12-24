@@ -40,7 +40,7 @@ export function FeedbackState({ type, title, description, actionLabel, onAction 
 
 const styles = StyleSheet.create({
   card: { alignItems: 'center', paddingVertical: 24, paddingHorizontal: 20 },
-  icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 13 },
-  description: { textAlign: 'center', lineHeight: 19, marginTop: 6 },
-  button: { marginTop: 14 },
+  icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  description: { textAlign: 'center', lineHeight: 20, marginTop: 8 },
+  button: { marginTop: 16 },
 });

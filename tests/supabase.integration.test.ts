@@ -120,12 +120,35 @@ integration('Supabase authentication, profile, preferences, and RLS', () => {
     const { data: otherProfile } = await userA.from('profiles').select('*').eq('user_id', userBId).maybeSingle();
     expect(otherProfile).toBeNull();
 
+    const { data: otherPreferences } = await userA.from('user_preferences')
+      .select('*')
+      .eq('user_id', userBId)
+      .maybeSingle();
+    expect(otherPreferences).toBeNull();
+
     const { data: updatedRows, error: crossUpdateError } = await userA.from('profiles')
       .update({ display_name: 'Should not be visible' })
       .eq('user_id', userBId)
       .select();
     expect(crossUpdateError).toBeNull();
     expect(updatedRows).toEqual([]);
+
+    const { data: updatedPreferences, error: crossPreferenceUpdateError } = await userA.from('user_preferences')
+      .update({ language: 'hi' })
+      .eq('user_id', userBId)
+      .select();
+    expect(crossPreferenceUpdateError).toBeNull();
+    expect(updatedPreferences).toEqual([]);
+  });
+
+  it('rejects cross-user inserts for profiles and preferences', async () => {
+    const [profileInsert, preferenceInsert] = await Promise.all([
+      userA.from('profiles').insert({ user_id: userBId, display_name: 'Unauthorized profile' }),
+      userA.from('user_preferences').insert({ user_id: userBId }),
+    ]);
+
+    expect(profileInsert.error?.code).toBe('42501');
+    expect(preferenceInsert.error?.code).toBe('42501');
   });
 
   it('restores a saved session from a new client and clears it on logout', async () => {

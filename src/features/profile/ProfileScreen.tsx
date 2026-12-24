@@ -1,10 +1,10 @@
 import { Link, router } from 'expo-router';
-import { ChevronRight, Languages, LogOut, Moon, ShieldCheck, UserRound } from 'lucide-react-native';
-import { Pressable, StyleSheet, Switch, View } from 'react-native';
+import { ChevronRight, Download, Languages, LogOut, Moon, ShieldCheck, Sparkles, Trash2, UserRound } from 'lucide-react-native';
+import { Alert, Share, StyleSheet, Switch, View } from 'react-native';
 import { useState } from 'react';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Avatar, Card, Divider } from '@/components/ui';
+import { AppText, Avatar, Card, Divider, ScalePressable } from '@/components/ui';
 import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
 import { useTheme } from '@/theme/use-theme';
@@ -12,6 +12,7 @@ import { palette } from '@/theme/palette';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { signOut } from '@/features/auth/auth-service';
 import { persistTheme } from '@/features/preferences/preferences-service';
+import { deleteOwnAccount, exportUserData } from '@/features/account/account-service';
 
 export function ProfileScreen() {
   const colors = useTheme();
@@ -48,6 +49,44 @@ export function ProfileScreen() {
     }
   }
 
+  async function handleExportData() {
+    setBusy(true);
+    setRequestError(null);
+    try {
+      const data = await exportUserData();
+      await Share.share({
+        message: JSON.stringify(data, null, 2),
+        title: 'nutritone-data-export.json',
+      });
+    } catch {
+      setRequestError(labels.exportDataFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDeleteAccount() {
+    setBusy(true);
+    setSignOutError(null);
+    try {
+      await deleteOwnAccount();
+      // The account no longer exists server-side; clear the local session.
+      // signOut uses local scope and cannot fail on an already-deleted user.
+      await signOut().catch(() => undefined);
+      router.replace('/login');
+    } catch {
+      setSignOutError(labels.deleteAccountFailed);
+      setBusy(false);
+    }
+  }
+
+  function handleDeleteAccount() {
+    Alert.alert(labels.deleteAccountConfirmTitle, labels.deleteAccountConfirmBody, [
+      { text: labels.deleteAccountCancel, style: 'cancel' },
+      { text: labels.deleteAccountConfirm, style: 'destructive', onPress: () => void confirmDeleteAccount() },
+    ]);
+  }
+
   return (
     <Screen>
       <View style={styles.heading}>
@@ -56,7 +95,7 @@ export function ProfileScreen() {
       </View>
       <Card style={styles.profileCard}>
         <Avatar size={64} />
-        <View style={styles.profileInfo}><AppText size={19} weight="bold">{profile?.display_name || session?.user.email || 'NutriAI'}</AppText><AppText size={13} muted>{session?.user.email ?? labels.notProvided}</AppText></View>
+        <View style={styles.profileInfo}><AppText size={19} weight="bold">{profile?.display_name || session?.user.email || 'Nutritone'}</AppText><AppText size={13} muted>{session?.user.email ?? labels.notProvided}</AppText></View>
         <View style={[styles.memberBadge, { backgroundColor: colors.accentSoft }]}><AppText size={10} weight="semibold">{labels.memberBadge}</AppText></View>
       </Card>
 
@@ -69,11 +108,19 @@ export function ProfileScreen() {
         </View>
         <Divider />
         <Link href="/language" asChild>
-          <Pressable accessibilityRole="button" style={styles.settingRow}>
+          <ScalePressable accessibilityRole="button" style={styles.settingRow}>
             <View style={[styles.settingIcon, { backgroundColor: colors.accentSoft }]}><Languages size={17} color={colors.accent} /></View>
             <View style={styles.settingText}><AppText weight="medium">{t.language}</AppText><AppText size={12} muted>{languageName}</AppText></View>
             <ChevronRight size={19} color={colors.muted} />
-          </Pressable>
+          </ScalePressable>
+        </Link>
+        <Divider />
+        <Link href="/paywall" asChild>
+          <ScalePressable accessibilityRole="button" style={styles.settingRow}>
+            <View style={[styles.settingIcon, { backgroundColor: colors.accent }]}><Sparkles size={17} color={palette.ink} /></View>
+            <View style={styles.settingText}><AppText weight="medium">{t.paywall.goPro}</AppText><AppText size={12} muted>{t.paywall.badge}</AppText></View>
+            <ChevronRight size={19} color={colors.muted} />
+          </ScalePressable>
         </Link>
         <Divider />
         <View style={styles.settingRow}>
@@ -93,7 +140,7 @@ export function ProfileScreen() {
         <Detail label={labels.dateOfBirth} value={profile?.date_of_birth ?? labels.notProvided} />
         <Detail label={labels.allergies} value={profile?.allergies.length ? profile.allergies.join(', ') : labels.notProvided} />
         <Detail label={labels.exclusions} value={profile?.exclusions.length ? profile.exclusions.join(', ') : labels.notProvided} />
-        <Link href="/profile-edit" asChild><Pressable accessibilityRole="button" style={styles.editLink}><AppText size={13} weight="semibold" style={{ color: colors.accent }}>{labels.editProfile}</AppText><ChevronRight size={17} color={colors.accent} /></Pressable></Link>
+        <Link href="/profile-edit" asChild><ScalePressable accessibilityRole="button" style={styles.editLink}><AppText size={13} weight="semibold" style={{ color: colors.accentText }}>{labels.editProfile}</AppText><ChevronRight size={17} color={colors.accent} /></ScalePressable></Link>
       </Card>
 
       <AppText size={11} weight="bold" muted style={styles.label}>{t.account}</AppText>
@@ -102,9 +149,15 @@ export function ProfileScreen() {
         <View style={styles.settingText}><AppText weight="semibold">{labels.privacyTitle}</AppText><AppText size={12} muted style={styles.privacyCopy}>{labels.privacyDescription}</AppText></View>
       </Card>
       {signOutError ? <Card style={styles.error}><AppText size={12}>{signOutError}</AppText></Card> : null}
-      <Pressable accessibilityRole="button" accessibilityState={{ busy }} onPress={() => void handleSignOut()} disabled={busy} style={styles.signOut}>
+      <ScalePressable accessibilityRole="button" accessibilityState={{ busy }} onPress={() => void handleExportData()} disabled={busy} style={styles.signOut}>
+        <Download size={17} color={colors.muted} /><AppText size={14} weight="semibold" muted>{labels.exportData}</AppText>
+      </ScalePressable>
+      <ScalePressable accessibilityRole="button" accessibilityState={{ busy }} onPress={handleDeleteAccount} disabled={busy} style={styles.signOut}>
+        <Trash2 size={17} color="#B84D45" /><AppText size={14} weight="semibold" style={{ color: '#B84D45' }}>{busy ? labels.deleteAccountWorking : labels.deleteAccount}</AppText>
+      </ScalePressable>
+      <ScalePressable accessibilityRole="button" accessibilityState={{ busy }} onPress={() => void handleSignOut()} disabled={busy} style={styles.signOut}>
         <LogOut size={17} color={colors.muted} /><AppText size={14} weight="semibold" muted>{busy ? t.auth.signingOut : t.auth.signOut}</AppText>
-      </Pressable>
+      </ScalePressable>
     </Screen>
   );
 }
@@ -114,22 +167,22 @@ function Detail({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  heading: { gap: 5, marginTop: 5, marginBottom: 20 },
-  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 17, marginBottom: 26 },
+  heading: { gap: 4, marginTop: 8, marginBottom: 24 },
+  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 20, marginBottom: 24 },
   profileInfo: { flex: 1, gap: 4 },
-  memberBadge: { borderRadius: 9, paddingVertical: 6, paddingHorizontal: 8 },
-  label: { letterSpacing: 1.1, marginBottom: 10, marginLeft: 3 },
-  settingsCard: { paddingHorizontal: 14, paddingVertical: 2, marginBottom: 25 },
-  settingRow: { minHeight: 65, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  settingIcon: { width: 35, height: 35, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  memberBadge: { borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10 },
+  label: { letterSpacing: 1.1, marginBottom: 12, marginLeft: 4 },
+  settingsCard: { paddingHorizontal: 16, paddingVertical: 4, marginBottom: 24 },
+  settingRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  settingIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   settingTitle: { flex: 1 },
   settingText: { flex: 1, gap: 4 },
   privacy: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', padding: 16 },
-  privacyIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  privacyCopy: { lineHeight: 18 },
-  details: { paddingHorizontal: 16, paddingVertical: 5, marginBottom: 25 },
-  detailRow: { minHeight: 43, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  editLink: { minHeight: 47, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, marginTop: 4 },
-  error: { borderColor: '#B84D45', marginBottom: 18 },
-  signOut: { minHeight: 54, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginBottom: 25 },
+  privacyIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  privacyCopy: { lineHeight: 20 },
+  details: { paddingHorizontal: 16, paddingVertical: 8, marginBottom: 24 },
+  detailRow: { minHeight: 44, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  editLink: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, marginTop: 4 },
+  error: { borderColor: '#B84D45', marginBottom: 16 },
+  signOut: { minHeight: 56, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginBottom: 24 },
 });

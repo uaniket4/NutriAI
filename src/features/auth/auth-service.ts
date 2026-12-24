@@ -4,7 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { requireSupabase } from '@/lib/supabase';
 import type { Language } from '@/i18n/language';
 import type { ThemeMode } from '@/theme/palette';
-import { parseOAuthCallback, validatePhoneNumber, validatePhoneOtp } from '@/features/auth/auth-validation';
+import { parseAuthCallback, validatePhoneNumber, validatePhoneOtp } from '@/features/auth/auth-validation';
 
 export async function registerWithEmail(input: {
   displayName: string;
@@ -18,6 +18,7 @@ export async function registerWithEmail(input: {
     email: input.email.trim().toLowerCase(),
     password: input.password,
     options: {
+      emailRedirectTo: Linking.createURL('auth/callback'),
       data: {
         display_name: input.displayName.trim(),
         preferred_language: input.language,
@@ -27,6 +28,19 @@ export async function registerWithEmail(input: {
   });
   if (error) throw error;
   return { emailConfirmationRequired: data.session === null };
+}
+
+export async function requestPasswordReset(email: string) {
+  const { error } = await requireSupabase().auth.resetPasswordForEmail(
+    email.trim().toLowerCase(),
+    { redirectTo: Linking.createURL('auth/reset-password') },
+  );
+  if (error) throw error;
+}
+
+export async function updateAccountPassword(password: string) {
+  const { error } = await requireSupabase().auth.updateUser({ password });
+  if (error) throw error;
 }
 
 export async function signInWithEmail(email: string, password: string) {
@@ -50,7 +64,7 @@ export async function signInWithOAuth(provider: 'google' | 'facebook') {
 
   const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
   if (result.type === 'success') {
-    await completeOAuthCallback(result.url);
+    await completeAuthCallback(result.url, redirectTo);
   } else if (result.type === 'locked') {
     throw new Error('Another sign-in browser session is already open. Close it and try again.');
   }
@@ -58,13 +72,13 @@ export async function signInWithOAuth(provider: 'google' | 'facebook') {
 
 const callbacksInProgress = new Map<string, Promise<void>>();
 
-export function completeOAuthCallback(url: string) {
+export function completeAuthCallback(url: string, expectedRedirectTo: string) {
   const existing = callbacksInProgress.get(url);
   if (existing) return existing;
 
   const operation = (async () => {
     const client = requireSupabase();
-    const callback = parseOAuthCallback(url, Linking.createURL('auth/callback'));
+    const callback = parseAuthCallback(url, expectedRedirectTo);
     const result = callback.type === 'code'
       ? await client.auth.exchangeCodeForSession(callback.code)
       : await client.auth.setSession({

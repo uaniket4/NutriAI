@@ -9,6 +9,7 @@ import { signInWithEmail, registerWithEmail } from '@/features/auth/auth-service
 import { validateLogin, validateRegistration, type AuthFormErrors } from '@/features/auth/auth-validation';
 import { useAppStore } from '@/state/app-store';
 import { getMessages } from '@/i18n/translations';
+import { useTheme } from '@/theme/use-theme';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { AlternativeAuthMethods } from '@/features/auth/AlternativeAuthMethods';
 
@@ -16,6 +17,7 @@ type Props = { mode: 'login' | 'register' };
 
 export function AuthenticationScreen({ mode }: Props) {
   const { session, authLoading, profile, profileLoading, error: profileError, refreshProfile } = useAuth();
+  const colors = useTheme();
   const language = useAppStore((state) => state.language);
   const theme = useAppStore((state) => state.theme);
   const t = getMessages(language);
@@ -76,7 +78,7 @@ export function AuthenticationScreen({ mode }: Props) {
     <Screen>
       <View style={styles.page}>
         <View style={styles.header}>
-          <View style={styles.brand}><AppText size={14} weight="bold">NutriAI</AppText></View>
+          <View style={[styles.brand, { backgroundColor: colors.accentSoft }]}><AppText size={14} weight="bold">Nutritone</AppText></View>
           <AppText size={29} weight="bold">{isRegister ? t.auth.registerTitle : t.auth.loginTitle}</AppText>
           <AppText muted style={styles.subtitle}>{isRegister ? t.auth.registerDescription : t.auth.loginDescription}</AppText>
         </View>
@@ -101,6 +103,13 @@ export function AuthenticationScreen({ mode }: Props) {
             style={styles.submit}
           />
         </View>
+        {!isRegister ? (
+          <View style={styles.forgotPassword}>
+            <Link href="/forgot-password" asChild>
+              <Pressable accessibilityRole="link"><AppText size={13} weight="semibold">{t.auth.forgotPassword}</AppText></Pressable>
+            </Link>
+          </View>
+        ) : null}
         {isSupabaseConfigured ? <AlternativeAuthMethods /> : null}
 
         <View style={styles.footer}>
@@ -116,14 +125,15 @@ export function AuthenticationScreen({ mode }: Props) {
 
 const styles = StyleSheet.create({
   page: { flex: 1, paddingTop: 24 },
-  header: { gap: 9, marginBottom: 26 },
-  brand: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: '#B8D9AC', marginBottom: 12 },
-  subtitle: { lineHeight: 21 },
-  notice: { gap: 9, padding: 15, marginBottom: 18 },
+  header: { gap: 8, marginBottom: 24 },
+  brand: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
+  subtitle: { lineHeight: 22 },
+  notice: { gap: 8, padding: 16, marginBottom: 16 },
   noticeCopy: { lineHeight: 20 },
   error: { borderColor: '#B84D45', marginBottom: 16 },
   form: { gap: 16 },
-  submit: { marginTop: 7 },
-  footer: { marginTop: 25, marginBottom: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14 },
+  submit: { marginTop: 8 },
+  forgotPassword: { alignItems: 'flex-end', marginTop: 16 },
+  footer: { marginTop: 24, marginBottom: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16 },
 });

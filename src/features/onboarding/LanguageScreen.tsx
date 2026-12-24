@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 import { Check, Languages } from 'lucide-react-native';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/Screen';
-import { AppText, Button, Card } from '@/components/ui';
+import { AppText, Button, Card, ScalePressable } from '@/components/ui';
 import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
 import type { Language } from '@/i18n/language';
@@ -21,6 +21,7 @@ const languageOptions: { id: Language; title: string; native: string; subtitle: 
 
 export function LanguageScreen() {
   const colors = useTheme();
+  const onAccent = palette.ink;
   const language = useAppStore((state) => state.language);
   const preferenceError = useAppStore((state) => state.preferenceError);
   const { session } = useAuth();
@@ -55,12 +56,12 @@ export function LanguageScreen() {
             {languageOptions.map((option) => {
               const selected = language === option.id;
               return (
-                <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => void selectLanguage(option.id)}>
+                <ScalePressable key={option.id} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => void selectLanguage(option.id)}>
                   <Card style={[styles.option, selected && { borderColor: colors.accent, borderWidth: 1.5 }]}>
                     <View style={styles.optionText}><AppText size={19} weight="semibold">{option.native}</AppText><AppText size={13} muted>{option.title} · {option.subtitle}</AppText></View>
-                    <View style={[styles.radio, { borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.accent : 'transparent' }]}>{selected ? <Check size={14} color={palette.white} /> : null}</View>
+                    <View style={[styles.radio, { borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.accent : 'transparent' }]}>{selected ? <Check size={14} color={onAccent} /> : null}</View>
                   </Card>
-                </Pressable>
+                </ScalePressable>
               );
             })}
           </View>
@@ -73,13 +74,13 @@ export function LanguageScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, justifyContent: 'space-between', paddingTop: 18, paddingBottom: 10 },
-  icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 22 },
+  page: { flex: 1, justifyContent: 'space-between', paddingTop: 24, paddingBottom: 16 },
+  icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 24 },
   title: { letterSpacing: -0.6, marginBottom: 8 },
   description: { lineHeight: 22 },
-  options: { gap: 12, marginTop: 28 },
-  option: { flexDirection: 'row', alignItems: 'center', paddingVertical: 17, paddingHorizontal: 16 },
-  optionText: { flex: 1, gap: 5 },
-  radio: { width: 23, height: 23, borderRadius: 13, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  options: { gap: 16, marginTop: 32 },
+  option: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 16 },
+  optionText: { flex: 1, gap: 4 },
+  radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   error: { borderColor: '#B84D45', marginTop: 16 },
 });
