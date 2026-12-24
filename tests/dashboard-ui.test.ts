@@ -65,6 +65,8 @@ vi.mock('lucide-react-native', () => {
     Check: Icon,
     ChevronLeft: Icon,
     ChevronRight: Icon,
+    Crown: Icon,
+    Download: Icon,
     Flame: Icon,
     ImagePlus: Icon,
     Leaf: Icon,
@@ -95,6 +97,7 @@ vi.mock('@/components/ui', async () => {
     Avatar: component('avatar'),
     Button: component('button'),
     Card: component('card'),
+    Eyebrow: component('eyebrow'),
     Pill: component('pill'),
     ProgressBar: component('progress'),
     ScalePressable: function ScalePressableMock({
@@ -114,6 +117,10 @@ vi.mock('@/components/FeedbackState', async () => {
     FeedbackState: ({ title }: { title: string }) => ReactModule.createElement('text', null, title),
   };
 });
+
+vi.mock('@/features/premium/premium-store', () => ({
+  usePremium: () => ({ isPremium: false, expiresAt: null, availability: { status: 'unavailable' }, purchasesAvailable: false }),
+}));
 
 vi.mock('@/features/auth/AuthProvider', () => ({
   useAuth: () => ({

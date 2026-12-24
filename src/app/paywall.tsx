@@ -1,6 +1,5 @@
-import { AuthenticatedGate } from '@/components/AuthenticatedGate';
-import { PaywallScreen } from '@/features/paywall/PaywallScreen';
+import { PaywallScreen } from '@/features/premium/PaywallScreen';
 
 export default function PaywallRoute() {
-  return <AuthenticatedGate><PaywallScreen /></AuthenticatedGate>;
+  return <PaywallScreen />;
 }

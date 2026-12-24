@@ -28,10 +28,10 @@ export default function RootLayout() {
           <Stack.Screen name="forgot-password" />
           <Stack.Screen name="language" />
           <Stack.Screen name="onboarding" />
-          <Stack.Screen name="paywall" options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="profile-edit" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="paywall" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         </Stack>
       </AuthProvider>
     </SafeAreaProvider>

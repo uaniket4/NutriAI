@@ -15,6 +15,7 @@ open items. It is **not** a legal compliance determination — items marked
 | Idempotency keys | `public.meal_mutation_keys` | Duplicate-submit safety | Service role / owner-scoped RPCs | Account lifetime (cascades) |
 | Food recognition requests (status lifecycle, fingerprint, result JSON) | `public.food_recognition_requests` | Request reliability, replay/conflict detection | Service role only via RPCs | Completed requests pruned after 7 days; `in_progress`/`needs_reconciliation` never auto-pruned (see §5) |
 | Recognition quota + daily usage | `public.food_recognition_daily_usage` | Quota enforcement | Service role | Account lifetime (cascades) |
+| Subscription state (entitlement, product, store, status, expiry, RevenueCat app user ID) | `public.subscriptions` | Premium entitlement mirror for paywall/quota gating | Owner SELECT via RLS; writes only via `revenuecat-webhook` (service role) | Account lifetime; `ON DELETE CASCADE` on `auth.users` |
 | Coach conversations + messages | `public.coach_conversations`, `public.coach_messages` | Conversation history | Owner via RLS | Account lifetime |
 | Coach usage counters/events | `public.coach_usage_counters`, `public.coach_usage_events` | Quota + monitoring | Service role only | Events: 400-day prune; counters: account lifetime |
 | Recognition usage events | `public.food_recognition_usage_events` | Monitoring | Service role only | 400-day prune |
@@ -114,8 +115,8 @@ Caveats:
 
 ## 7. User data export (implemented + verified)
 
-`export_own_data()` returns JSON: `profile`, `preferences`, `meal_logs`
-(with `items`), `coach_conversations` (with `messages`),
+`export_own_data()` returns JSON: `profile`, `preferences`, `subscription`,
+`meal_logs` (with `items`), `coach_conversations` (with `messages`),
 `food_recognition_requests`, `exported_at`. Excluded by design: usage
 telemetry (operational metadata, not user content), auth credentials, and
 service-role data. Generated inline — nothing is persisted server-side, so
@@ -139,9 +140,30 @@ until verified on staging.
 | Supabase (auth, Postgres, edge functions, logs) | All account data, request metadata | Backend | Plan-dependent; PITR/backups per plan | Verified architecturally; plan terms to confirm |
 | Cloudflare Workers AI | Food images; coach prompts incl. minimised profile context + conversation window | Recognition + coaching | **Unverified** — confirm account/plan terms | Provider claim only |
 | Email provider (Supabase Auth SMTP) | Email address, reset links | Auth emails | Provider-managed | Unverified terms |
-| Google Play / Apple | Store listing, purchases (future) | Distribution/IAP | n/a yet | No payment integration exists |
+| RevenueCat + app stores (Google Play / App Store) | Supabase user UUID (`app_user_id`), product ID, store, entitlement events, expiry | Subscription management, webhook → `public.subscriptions` | RevenueCat/store-managed | **Unverified** — confirm RevenueCat retention terms |
+| Google Play / Apple | Store listing, purchases | Distribution/IAP | Store-managed | No payment code beyond RevenueCat SDK |
 
 No other SDKs or analytics vendors are in the dependency tree.
+
+## 9a. Subscription webhook notes (added post-merge)
+
+`revenuecat-webhook` (deployed with `--no-verify-jwt`, authorised by a shared
+`REVENUECAT_WEBHOOK_SECRET` header) upserts `public.subscriptions` via
+service role, keyed by the Supabase user UUID sent as RevenueCat
+`app_user_id`. Audit notes:
+
+- The webhook trusts any UUID in a correctly-authenticated payload; the
+  shared secret is the only authenticity check (standard for RevenueCat;
+  consider RevenueCat's supported authorization-header scheme and keep the
+  secret rotated).
+- Header comparison is not constant-time — acceptable for this threat model
+  but noted.
+- Error logging emits the Supabase error object only, not the event payload.
+- `subscriptions` rows cascade-delete with the account; entitlement data is
+  included in `export_own_data` (`subscription` key) via migration
+  `20261228000000_export_subscriptions.sql`.
+- Purchase consent is mediated by the app stores' native purchase sheets;
+  NutriTone itself does not collect payment credentials.
 
 ## 10. India DPDP readiness — engineering vs legal
 
@@ -159,6 +181,8 @@ Requires qualified legal review before beta:
 - Grievance-officer contact and breach-notification process.
 - Whether `display_name`/profile fields constitute "personal data" needing
   additional notice.
+- Subscription records: confirm retention obligations for purchase/entitlement
+  data under DPDP and store tax rules before enabling real billing.
 - Backup-retention disclosure and erasure timelines.
 - Cloudflare Workers AI terms as a "data processor" arrangement.
 

@@ -16,6 +16,11 @@ const screenSource = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
+const subscriptionExportSource = readFileSync(
+  new URL('../supabase/migrations/20261228000000_export_subscriptions.sql', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
 describe('delete_own_account migration', () => {
   it('scopes deletion to the authenticated caller with no user-supplied id', () => {
     const fnStart = migrationSource.indexOf('create function public.delete_own_account');
@@ -121,5 +126,15 @@ describe('profile screen wiring', () => {
     expect(screenSource).toContain('exportUserData()');
     expect(screenSource).not.toContain('FileSystem');
     expect(screenSource).not.toContain('writeAsStringAsync');
+  });
+});
+
+describe('subscription data in export', () => {
+  it('includes the user-owned subscriptions row in export_own_data', () => {
+    expect(subscriptionExportSource).toContain('create or replace function public.export_own_data');
+    expect(subscriptionExportSource).toContain("'subscription'");
+    expect(subscriptionExportSource).toContain('public.subscriptions');
+    expect(subscriptionExportSource).toContain('s.user_id = v_user_id');
+    expect(subscriptionExportSource).not.toMatch(/delete from public\./);
   });
 });

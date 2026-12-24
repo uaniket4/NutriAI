@@ -1,0 +1,132 @@
+import { Platform } from 'react-native';
+import type PurchasesType from 'react-native-purchases';
+import type { CustomerInfo, PurchasesPackage } from 'react-native-purchases';
+
+import {
+  availabilityFor,
+  hasPremiumEntitlement,
+  plansFromPackages,
+  premiumExpiresAt,
+  type PackageLike,
+  type Plan,
+  type PurchasesAvailability,
+} from './purchases-core';
+
+/**
+ * RevenueCat wrapper. Native module is required lazily inside try/catch so
+ * the app still runs in Expo Go / web / without API keys (dev-mode state).
+ * Keys come from env — never hardcode real keys:
+ *   EXPO_PUBLIC_REVENUECAT_IOS_KEY / EXPO_PUBLIC_REVENUECAT_ANDROID_KEY
+ */
+
+type PurchasesModule = typeof PurchasesType;
+
+let purchases: PurchasesModule | null = null;
+let configured = false;
+let availability: PurchasesAvailability = availabilityFor(Platform.OS, apiKeyForPlatform());
+
+function apiKeyForPlatform(): string | undefined {
+  return Platform.OS === 'ios'
+    ? process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY
+    : Platform.OS === 'android'
+      ? process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY
+      : undefined;
+}
+
+function loadModule(): PurchasesModule | null {
+  if (purchases) return purchases;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    purchases = (require('react-native-purchases') as { default: PurchasesModule }).default;
+    return purchases;
+  } catch {
+    availability = { status: 'unavailable', reason: 'native-module-missing' };
+    return null;
+  }
+}
+
+export function getPurchasesAvailability(): PurchasesAvailability {
+  return availability;
+}
+
+export function isPurchasesReady(): boolean {
+  return availability.status === 'ready' && configured;
+}
+
+/** Configure RevenueCat once; identifies the user with their Supabase id. */
+export async function configurePurchases(supabaseUserId?: string | null): Promise<PurchasesAvailability> {
+  availability = availabilityFor(Platform.OS, apiKeyForPlatform());
+  if (availability.status !== 'ready') return availability;
+  const mod = loadModule();
+  if (!mod) return availability;
+  if (!configured) {
+    mod.configure({ apiKey: apiKeyForPlatform() as string, appUserID: supabaseUserId ?? undefined });
+    configured = true;
+  } else if (supabaseUserId) {
+    await mod.logIn(supabaseUserId);
+  }
+  return availability;
+}
+
+export async function identifyPurchasesUser(supabaseUserId: string): Promise<void> {
+  if (!isPurchasesReady()) return;
+  await loadModule()?.logIn(supabaseUserId);
+}
+
+export async function signOutPurchasesUser(): Promise<void> {
+  if (!isPurchasesReady()) return;
+  try {
+    await loadModule()?.logOut();
+  } catch {
+    // Anonymous users cannot log out; ignore.
+  }
+}
+
+export type PremiumState = { isPremium: boolean; expiresAt: string | null };
+
+export function premiumStateFromCustomerInfo(info: CustomerInfo | null | undefined): PremiumState {
+  return { isPremium: hasPremiumEntitlement(info), expiresAt: premiumExpiresAt(info) };
+}
+
+export async function fetchPremiumState(): Promise<PremiumState> {
+  if (!isPurchasesReady()) return { isPremium: false, expiresAt: null };
+  const info = await loadModule()?.getCustomerInfo();
+  return premiumStateFromCustomerInfo(info);
+}
+
+export type OfferingPlans = { plans: Plan[]; packages: PurchasesPackage[] };
+
+export async function fetchPlans(): Promise<OfferingPlans> {
+  if (!isPurchasesReady()) return { plans: plansFromPackages(null), packages: [] };
+  const offerings = await loadModule()?.getOfferings();
+  const current = offerings?.current ?? null;
+  const packages = (current?.availablePackages ?? []) as PurchasesPackage[];
+  return { plans: plansFromPackages(packages as unknown as PackageLike[]), packages };
+}
+
+export async function purchasePlan(pkg: PurchasesPackage): Promise<PremiumState> {
+  const mod = loadModule();
+  if (!mod || !isPurchasesReady()) throw new Error('Purchases are not available in this build yet.');
+  const { customerInfo } = await mod.purchasePackage(pkg);
+  return premiumStateFromCustomerInfo(customerInfo);
+}
+
+export async function restorePurchases(): Promise<PremiumState> {
+  const mod = loadModule();
+  if (!mod || !isPurchasesReady()) throw new Error('Purchases are not available in this build yet.');
+  const info = await mod.restorePurchases();
+  return premiumStateFromCustomerInfo(info);
+}
+
+/** Subscribe to entitlement changes; returns an unsubscribe function. */
+export function onCustomerInfoUpdate(listener: (state: PremiumState) => void): () => void {
+  const mod = loadModule();
+  if (!mod || !isPurchasesReady()) return () => undefined;
+  const handler = (info: CustomerInfo) => listener(premiumStateFromCustomerInfo(info));
+  mod.addCustomerInfoUpdateListener(handler);
+  return () => mod.removeCustomerInfoUpdateListener(handler);
+}
+
+export function isUserCancelledPurchase(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'userCancelled' in error && (error as { userCancelled?: boolean }).userCancelled);
+}
