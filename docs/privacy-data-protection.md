@@ -123,19 +123,24 @@ service-role data. Generated inline — nothing is persisted server-side, so
 there is no export-file expiry concern. Client wrapper:
 `src/features/account/account-service.ts`; UI on `ProfileScreen.tsx`.
 
-## 8. Oversized-image follow-up (open — Phase 5 release blocker)
+## 8. Oversized-image follow-up — client mitigated, gateway limitation documented
 
-Reproduced on staging 2026-12-25: POST to `recognize-food` with a 1.31 MB
-JSON body (984 KB JPEG → base64) produced `HTTP 100 Continue` then **no
-response for 120 s** (curl max-time). The function's own `readRequestBody`
-would reject at 800 KB, so the stall is in the Supabase edge gateway/body
-handling before function code runs — the gateway appears to accept the
-upload (`100 Continue`) but never delivers it. No usage event or quota was
-consumed (verified via `get_user_ai_usage` → all zeros). Client-side
-`validateJpegBase64` and the 120 s `withRequestTimeout` bound exist, but the
-server path needs a hard fix: enforce the size limit at the client before
-upload and/or investigate gateway body limits. Keep open until a >800 KB
-request returns a prompt 4xx.
+Root cause proven on staging (2026-12-25): the Supabase edge gateway stalls
+(`HTTP 100 Continue`, then silence) on request bodies above ~800 KiB instead
+of returning an error. Boundary measured: 790 KiB → fast 4xx; 820 KiB →
+>60 s hang; 1.31 MB → >120 s hang. The stall happens **before** the Edge
+Function handler runs, so no in-function check can reject these requests —
+the function's own 800 KiB `readRequestBody` limit is unreachable for
+honest `Content-Length` headers and remains only as defence-in-depth.
+
+Mitigation shipped client-side: `MAX_RECOGNITION_IMAGE_BYTES` lowered to
+560 KiB decoded (encoded body ≈765 KiB, safely under the ~800 KiB gateway
+boundary), `validateJpegBase64` additionally checks the estimated encoded
+request-body size, and photo preparation retries at 1024 px/0.65 and
+768 px/0.55 compression before rejecting with `imageTooLarge`. The app can
+no longer produce a request that triggers the gateway hang. Server-side
+protection beyond this is an infrastructure limitation of the managed
+gateway — documented, not fabricated as fixed.
 
 ## 9. Third-party data flows
 

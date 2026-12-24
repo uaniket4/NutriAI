@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  estimateRecognitionRequestBodyBytes,
   getBase64ByteLength,
   MAX_RECOGNITION_IMAGE_BYTES,
+  MAX_RECOGNITION_REQUEST_BODY_BYTES,
   MAX_SOURCE_IMAGE_BYTES,
   validateImageAssetMetadata,
   validateJpegBase64,
@@ -91,6 +93,28 @@ describe('food recognition image validation', () => {
     const oversizedJpeg = Buffer.alloc(MAX_RECOGNITION_IMAGE_BYTES + 1);
     oversizedJpeg.set([0xff, 0xd8, 0xff]);
     expect(validateJpegBase64(oversizedJpeg.toString('base64'))).toBe('too_large');
+  });
+
+  it('accepts an image at the exact decoded-size limit', () => {
+    const exactJpeg = Buffer.alloc(MAX_RECOGNITION_IMAGE_BYTES);
+    exactJpeg.set([0xff, 0xd8, 0xff]);
+    expect(validateJpegBase64(exactJpeg.toString('base64'))).toBeNull();
+  });
+
+  it('accounts for base64 expansion and JSON overhead in the size limit', () => {
+    // A decoded image at the cap must still produce an encoded body below the
+    // gateway-safe bound — this is the invariant that prevents the upload hang.
+    const atCap = Buffer.alloc(MAX_RECOGNITION_IMAGE_BYTES);
+    atCap.set([0xff, 0xd8, 0xff]);
+    const atCapB64 = atCap.toString('base64');
+    expect(estimateRecognitionRequestBodyBytes(atCapB64)).toBeLessThanOrEqual(
+      MAX_RECOGNITION_REQUEST_BODY_BYTES,
+    );
+    expect(validateJpegBase64(atCapB64)).toBeNull();
+
+    // The estimate must track the real encoded length plus fixed overhead.
+    const small = Buffer.from([0xff, 0xd8, 0xff, 0x00]).toString('base64');
+    expect(estimateRecognitionRequestBodyBytes(small)).toBe(small.length + 512);
   });
 });
 

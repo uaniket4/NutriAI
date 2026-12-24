@@ -1,7 +1,16 @@
 export const MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024;
-// Base64 inflates this ~4/3; 800 KiB keeps the JSON body near 1.09 MB, safely
-// below the ~1.4 MB request size where the Supabase gateway starts failing.
-export const MAX_RECOGNITION_IMAGE_BYTES = 800 * 1024;
+// The Supabase edge gateway stalls (HTTP 100 Continue, then silence) on request
+// bodies above ~800 KiB instead of returning an error — verified on staging
+// (790 KiB -> fast 4xx, 820 KiB -> >60 s hang). Keep the encoded JSON body
+// comfortably below that boundary.
+export const MAX_RECOGNITION_REQUEST_BODY_BYTES = 760 * 1024;
+const REQUEST_BODY_OVERHEAD_BYTES = 512;
+// 560 KiB decoded -> ~765 KiB encoded body, inside the safe bound above.
+export const MAX_RECOGNITION_IMAGE_BYTES = 560 * 1024;
+
+export function estimateRecognitionRequestBodyBytes(base64: string): number {
+  return base64.length + REQUEST_BODY_OVERHEAD_BYTES;
+}
 
 const allowedImageMimeTypes = new Set([
   'image/heic',
@@ -65,5 +74,8 @@ export function validateJpegBase64(value: string): ImageValidationError | null {
   const byteLength = getBase64ByteLength(value);
   if (byteLength === null || byteLength < 4 || !value.startsWith('/9j/')) return 'invalid';
   if (byteLength > MAX_RECOGNITION_IMAGE_BYTES) return 'too_large';
+  if (estimateRecognitionRequestBodyBytes(value) > MAX_RECOGNITION_REQUEST_BODY_BYTES) {
+    return 'too_large';
+  }
   return null;
 }

@@ -20,6 +20,7 @@ import {
 import {
   validateImageAssetMetadata,
   validateJpegBase64,
+  type ImageValidationError,
 } from '@/features/food-recognition/image-validation';
 import type {
   CatalogueFoodCandidate,
@@ -205,25 +206,41 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
         return;
       }
 
-      const manipulator = ImageManipulator.manipulate(asset.uri);
-      if (Math.max(asset.width, asset.height) > 1280) {
-        if (asset.width >= asset.height) manipulator.resize({ width: 1280 });
-        else manipulator.resize({ height: 1280 });
+      // Try progressively smaller renders so photos that would exceed the
+      // request-size limit are compressed rather than rejected outright.
+      const renderAttempts = [
+        { maxDimension: 1280, compress: 0.76 },
+        { maxDimension: 1024, compress: 0.65 },
+        { maxDimension: 768, compress: 0.55 },
+      ];
+      let prepared: { uri: string; base64?: string } | null = null;
+      let preparedError: ImageValidationError | null = null;
+      for (const attempt of renderAttempts) {
+        const manipulator = ImageManipulator.manipulate(asset.uri);
+        if (Math.max(asset.width, asset.height) > attempt.maxDimension) {
+          if (asset.width >= asset.height) manipulator.resize({ width: attempt.maxDimension });
+          else manipulator.resize({ height: attempt.maxDimension });
+        }
+        const rendered = await manipulator.renderAsync();
+        const candidate = await rendered.saveAsync({
+          format: SaveFormat.JPEG,
+          compress: attempt.compress,
+          base64: true,
+        });
+        if (!candidate.base64) {
+          preparedError = 'invalid';
+          continue;
+        }
+        const candidateError = validateJpegBase64(candidate.base64);
+        if (candidateError === null) {
+          prepared = candidate;
+          preparedError = null;
+          break;
+        }
+        preparedError = candidateError;
       }
-      const rendered = await manipulator.renderAsync();
-      const prepared = await rendered.saveAsync({
-        format: SaveFormat.JPEG,
-        compress: 0.76,
-        base64: true,
-      });
-      if (!prepared.base64) {
-        setPhotoError(messages.imageInvalid);
-        return;
-      }
-
-      const encodedError = validateJpegBase64(prepared.base64);
-      if (encodedError) {
-        setPhotoError(encodedError === 'too_large' ? messages.imageTooLarge : messages.imageInvalid);
+      if (!prepared || !prepared.base64) {
+        setPhotoError(preparedError === 'too_large' ? messages.imageTooLarge : messages.imageInvalid);
         return;
       }
 
