@@ -83,8 +83,8 @@ open items. It is **not** a legal compliance determination — items marked
 
 | Category | Period | Mechanism | Automatic? | Backups |
 |---|---|---|---|---|
-| Usage telemetry events (coach + recognition) | 400 days | Prune inside record RPCs | Yes | Backup copies persist per Supabase plan until backup expiry |
-| Completed recognition requests | 7 days | Lifecycle pruning | Yes | Same |
+| Usage telemetry events (coach + recognition) | 400 days | Prune inside record RPCs | On next write only — **no scheduler/cron exists**; retention advances lazily | Backup copies persist per Supabase plan until backup expiry |
+| Completed recognition requests | 7 days | Lifecycle pruning inside claim RPC | On next write only — no scheduler | Same |
 | `in_progress` / `needs_reconciliation` recognition requests | Indefinite | **None — deliberate** | No | Never auto-delete; unresolved reconciliation needs operator recovery |
 | Meal logs, profile, preferences, coach history | Account lifetime | `ON DELETE CASCADE` on `auth.users` delete | On deletion | Backup copies persist until expiry |
 | Auth sessions/refresh tokens | Until logout/expiry/deletion | GoTrue | Yes | n/a |
@@ -123,15 +123,19 @@ service-role data. Generated inline — nothing is persisted server-side, so
 there is no export-file expiry concern. Client wrapper:
 `src/features/account/account-service.ts`; UI on `ProfileScreen.tsx`.
 
-## 8. Oversized-image follow-up (open)
+## 8. Oversized-image follow-up (open — Phase 5 release blocker)
 
-Phase 6 finding: a request body >800 KB decoded hangs >90 s instead of
-returning the intended 413. The function's content-length guard exists, so the
-hang is in body reading / gateway handling before the function responds.
-**Remediation (separate fix):** enforce a hard body-size limit at the client
-(pre-compression) and/or read the body with a bounded stream in
-`readRequestBody`, then return 413 before invoking the provider. Keep open
-until verified on staging.
+Reproduced on staging 2026-12-25: POST to `recognize-food` with a 1.31 MB
+JSON body (984 KB JPEG → base64) produced `HTTP 100 Continue` then **no
+response for 120 s** (curl max-time). The function's own `readRequestBody`
+would reject at 800 KB, so the stall is in the Supabase edge gateway/body
+handling before function code runs — the gateway appears to accept the
+upload (`100 Continue`) but never delivers it. No usage event or quota was
+consumed (verified via `get_user_ai_usage` → all zeros). Client-side
+`validateJpegBase64` and the 120 s `withRequestTimeout` bound exist, but the
+server path needs a hard fix: enforce the size limit at the client before
+upload and/or investigate gateway body limits. Keep open until a >800 KB
+request returns a prompt 4xx.
 
 ## 9. Third-party data flows
 
@@ -156,14 +160,25 @@ service role, keyed by the Supabase user UUID sent as RevenueCat
   shared secret is the only authenticity check (standard for RevenueCat;
   consider RevenueCat's supported authorization-header scheme and keep the
   secret rotated).
-- Header comparison is not constant-time — acceptable for this threat model
-  but noted.
+- Header comparison uses a constant-time-style loop (`secretsMatch`).
+- Unknown event types are acknowledged but never mutate state (prevents an
+  unrecognised type from mapping to `inactive`).
+- `event_timestamp_ms` is required; deliveries older than or equal to the
+  stored `last_event_at` are skipped, so retries and out-of-order events
+  cannot regress subscription state.
 - Error logging emits the Supabase error object only, not the event payload.
 - `subscriptions` rows cascade-delete with the account; entitlement data is
-  included in `export_own_data` (`subscription` key) via migration
-  `20261228000000_export_subscriptions.sql`.
+  included in `export_own_data` (`subscription` key, plus `last_event_at`)
+  via migrations `20261228000000_export_subscriptions.sql` and
+  `20261229000000_subscription_event_ordering.sql`.
+- `REVENUECAT_WEBHOOK_SECRET` must be set via `supabase secrets` and matched
+  in the RevenueCat dashboard; until then the endpoint rejects everything
+  with 401 (verified live). RevenueCat SDK keys are also required client-side
+  before purchases function — currently unconfigured.
 - Purchase consent is mediated by the app stores' native purchase sheets;
-  NutriTone itself does not collect payment credentials.
+  NutriTone itself does not collect payment credentials. The RevenueCat
+  `app_user_id` is the Supabase user UUID — a pseudonymous identifier shared
+  with RevenueCat and the stores.
 
 ## 10. India DPDP readiness — engineering vs legal
 

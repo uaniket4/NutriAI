@@ -10,6 +10,7 @@ const ACTIVE_EVENTS = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 
 const INACTIVE_EVENTS = new Set(['EXPIRATION', 'SUBSCRIPTION_PAUSED']);
 const CANCELLED_EVENTS = new Set(['CANCELLATION']);
 const BILLING_EVENTS = new Set(['BILLING_ISSUE']);
+const KNOWN_EVENTS = new Set([...ACTIVE_EVENTS, ...INACTIVE_EVENTS, ...CANCELLED_EVENTS, ...BILLING_EVENTS]);
 
 function statusForEvent(type: string): string {
   if (ACTIVE_EVENTS.has(type)) return 'active';
@@ -19,11 +20,20 @@ function statusForEvent(type: string): string {
   return 'inactive';
 }
 
+function secretsMatch(provided: string | null, expected: string): boolean {
+  if (!provided || provided.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < provided.length; i += 1) {
+    diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
   const secret = Deno.env.get('REVENUECAT_WEBHOOK_SECRET');
-  if (!secret || req.headers.get('authorization') !== secret) {
+  if (!secret || !secretsMatch(req.headers.get('authorization'), secret)) {
     return new Response('Unauthorized', { status: 401 });
   }
 
@@ -43,7 +53,35 @@ Deno.serve(async (req: Request) => {
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!uuidPattern.test(appUserId)) return new Response('ok (anonymous, skipped)', { status: 200 });
 
+  // Unknown event types (TEST, experimental, future RC events) must not
+  // mutate subscription state — an unrecognised type would otherwise map to
+  // 'inactive' and could cancel a paying user's entitlement.
+  if (!KNOWN_EVENTS.has(event.type)) return new Response('ok (unhandled event type)', { status: 200 });
+
+  const eventAtMs = Number(event.event_timestamp_ms);
+  if (!Number.isFinite(eventAtMs) || eventAtMs <= 0) {
+    return new Response('Missing event timestamp', { status: 400 });
+  }
+  const eventAt = new Date(eventAtMs).toISOString();
+
   const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+
+  // Ordering guard: RevenueCat retries and may deliver events out of order.
+  // Skip the write when a newer-or-equal event was already applied, so a
+  // delayed EXPIRATION cannot regress a later RENEWAL.
+  const { data: existing, error: lookupError } = await supabase
+    .from('subscriptions')
+    .select('last_event_at')
+    .eq('user_id', appUserId)
+    .maybeSingle();
+  if (lookupError) {
+    console.error('subscriptions lookup failed', lookupError);
+    return new Response('Database error', { status: 500 });
+  }
+  if (existing?.last_event_at && new Date(existing.last_event_at).getTime() >= eventAtMs) {
+    return new Response('ok (stale or duplicate event)', { status: 200 });
+  }
+
   const expiresAt = event.expiration_at_ms ? new Date(event.expiration_at_ms).toISOString() : null;
 
   const { error } = await supabase.from('subscriptions').upsert(
@@ -56,6 +94,7 @@ Deno.serve(async (req: Request) => {
       expires_at: expiresAt,
       revenuecat_app_user_id: appUserId,
       last_event_type: event.type,
+      last_event_at: eventAt,
     },
     { onConflict: 'user_id' },
   );

@@ -138,3 +138,42 @@ describe('subscription data in export', () => {
     expect(subscriptionExportSource).not.toMatch(/delete from public\./);
   });
 });
+
+describe('revenuecat-webhook privacy and ordering', () => {
+  const webhookSource = readFileSync(
+    new URL('../supabase/functions/revenuecat-webhook/index.ts', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n');
+
+  it('requires the shared webhook secret before processing', () => {
+    expect(webhookSource).toContain('REVENUECAT_WEBHOOK_SECRET');
+    expect(webhookSource).toContain('secretsMatch');
+    expect(webhookSource.indexOf('Unauthorized')).toBeLessThan(webhookSource.indexOf('await req.json()'));
+  });
+
+  it('validates app_user_id as a UUID and skips anonymous ids', () => {
+    expect(webhookSource).toContain('uuidPattern');
+    expect(webhookSource).toContain('anonymous, skipped');
+  });
+
+  it('ignores unknown event types so they cannot mutate entitlements', () => {
+    expect(webhookSource).toContain('KNOWN_EVENTS');
+    expect(webhookSource).toContain('unhandled event type');
+  });
+
+  it('rejects events without a usable timestamp', () => {
+    expect(webhookSource).toContain('event_timestamp_ms');
+    expect(webhookSource).toContain('Missing event timestamp');
+  });
+
+  it('skips stale or duplicate deliveries via last_event_at', () => {
+    expect(webhookSource).toContain('last_event_at');
+    expect(webhookSource).toContain('stale or duplicate event');
+  });
+
+  it('never logs webhook payloads or secrets', () => {
+    expect(webhookSource).not.toMatch(/console\.(log|error|warn|info)\([^)]*payload/);
+    expect(webhookSource).not.toMatch(/console\.(log|error|warn|info)\([^)]*secret/i);
+    expect(webhookSource).not.toContain('app_user_id,');
+  });
+});
