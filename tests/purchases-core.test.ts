@@ -73,10 +73,47 @@ describe('confirmed pricing', () => {
       periodUnit: 'day',
       recurring: false,
     });
-    const plans = plansFromPackages(null);
+    const plans = plansFromPackages(null, 'android');
     expect(plans[0].introOffer).toEqual(INTRO_OFFER_FALLBACK);
     expect(plans[0].introOfferIsFallback).toBe(true);
     expect(plans[1].introOffer).toBeNull();
+  });
+
+  it('iOS fallback never advertises the ₹19 / 2-day intro', () => {
+    const plans = plansFromPackages(null, 'ios');
+    expect(plans[0].period).toBe('monthly');
+    expect(plans[0].introOffer).toBeNull();
+    expect(plans[0].introOfferIsFallback).toBe(false);
+    expect(plans[0].priceString).toBe('₹149');
+    expect(plans[1].introOffer).toBeNull();
+  });
+
+  it('iOS store monthly shows only a store-verified intro, never the Android fallback', () => {
+    const withIntro = plansFromPackages([
+      { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹149.00', price: 149, introPrice: { priceString: '₹19.00', price: 19, periodUnit: 'DAY', periodNumberOfUnits: 2 } } },
+    ], 'ios');
+    expect(withIntro[0].introOffer?.priceString).toBe('₹19.00');
+
+    const withoutIntro = plansFromPackages([
+      { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹149.00', price: 149 } },
+    ], 'ios');
+    expect(withoutIntro[0].introOffer).toBeNull();
+    expect(withoutIntro[0].introOfferIsFallback).toBe(false);
+  });
+
+  it('Android store monthly without an intro phase does not fabricate ₹19', () => {
+    const plans = plansFromPackages([
+      { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹149.00', price: 149 } },
+    ], 'android');
+    expect(plans[0].introOffer).toBeNull();
+  });
+
+  it('missing monthly product stays a non-purchasable fallback while annual loads', () => {
+    const plans = plansFromPackages([
+      { identifier: '$rc_annual', packageType: 'ANNUAL', product: { identifier: 'nutritone_premium_annual', priceString: '₹999.00', price: 999 } },
+    ], 'android');
+    expect(plans[0]).toMatchObject({ period: 'monthly', isFallback: true, productId: 'nutritone_premium_monthly' });
+    expect(plans[1]).toMatchObject({ period: 'annual', isFallback: false });
   });
 
   it('never attaches an intro offer to the annual plan', () => {

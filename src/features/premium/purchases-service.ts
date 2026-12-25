@@ -97,11 +97,11 @@ export async function fetchPremiumState(): Promise<PremiumState> {
 export type OfferingPlans = { plans: Plan[]; packages: PurchasesPackage[] };
 
 export async function fetchPlans(): Promise<OfferingPlans> {
-  if (!isPurchasesReady()) return { plans: plansFromPackages(null), packages: [] };
+  if (!isPurchasesReady()) return { plans: plansFromPackages(null, Platform.OS), packages: [] };
   const offerings = await loadModule()?.getOfferings();
   const current = offerings?.current ?? null;
   const packages = (current?.availablePackages ?? []) as PurchasesPackage[];
-  return { plans: plansFromPackages(packages as unknown as PackageLike[]), packages };
+  return { plans: plansFromPackages(packages as unknown as PackageLike[], Platform.OS), packages };
 }
 
 export async function purchasePlan(pkg: PurchasesPackage): Promise<PremiumState> {

@@ -210,11 +210,25 @@ export function introOfferFromProduct(product: PackageLike['product']): IntroOff
 }
 
 /**
- * Map store packages to display plans, filling any missing period with the
- * fallback placeholder so the paywall always renders both options.
- * The intro offer attaches to monthly only — never to annual.
+ * Fallback plans for the current platform. Identical to FALLBACK_PLANS on
+ * Android; on iOS the monthly plan carries NO intro offer because Apple
+ * introductory offers cannot express a ₹19 / 2-day paid phase — showing it
+ * would advertise a purchase Apple cannot deliver.
  */
-export function plansFromPackages(packages: PackageLike[] | null | undefined): Plan[] {
+export function fallbackPlansFor(platform: string): Plan[] {
+  if (platform !== 'ios') return FALLBACK_PLANS;
+  return FALLBACK_PLANS.map((plan) =>
+    plan.period === 'monthly' ? { ...plan, introOffer: null, introOfferIsFallback: false } : plan,
+  );
+}
+
+/**
+ * Map store packages to display plans, filling any missing period with the
+ * platform-appropriate fallback so the paywall always renders both options.
+ * The intro offer attaches to monthly only — never to annual — and only
+ * from verified store data or the platform fallback, never fabricated.
+ */
+export function plansFromPackages(packages: PackageLike[] | null | undefined, platform = 'android'): Plan[] {
   const byPeriod = new Map<PlanPeriod, Plan>();
   for (const pkg of packages ?? []) {
     const period = periodForPackage(pkg);
@@ -234,7 +248,7 @@ export function plansFromPackages(packages: PackageLike[] | null | undefined): P
       introOfferIsFallback: false,
     });
   }
-  return FALLBACK_PLANS.map((fallback) => byPeriod.get(fallback.period) ?? fallback);
+  return fallbackPlansFor(platform).map((fallback) => byPeriod.get(fallback.period) ?? fallback);
 }
 
 /** "Save 44%" style badge for annual vs 12x monthly; null when unknown. */

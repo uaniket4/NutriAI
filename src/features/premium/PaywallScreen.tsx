@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Check, Crown, Sparkles, X } from 'lucide-react-native';
 import type { PurchasesPackage } from 'react-native-purchases';
@@ -35,7 +35,7 @@ export function PaywallScreen() {
   const t = getMessages(useAppStore((state) => state.language)).premium;
   const { isPremium, purchasesAvailable } = usePremium();
   const setPremiumState = usePremiumStore((state) => state.setPremiumState);
-  const [plans, setPlans] = useState<Plan[]>(() => plansFromPackages(null));
+  const [plans, setPlans] = useState<Plan[]>(() => plansFromPackages(null, Platform.OS));
   const [packages, setPackages] = useState<PurchasesPackage[]>([]);
   const [selected, setSelected] = useState<PlanPeriod>('annual');
   const [loadingPlans, setLoadingPlans] = useState(true);
@@ -71,8 +71,14 @@ export function PaywallScreen() {
           .replace('{duration}', introDuration)
           .replace('{price}', `${selectedPlan.priceString}${t.perMonth}`)
       : selectedPlan
-        ? t.disclosureAnnual.replace('{price}', `${selectedPlan.priceString}${t.perYear}`)
+        ? t.disclosureRenewal.replace('{price}', `${selectedPlan.priceString}${selectedPlan.period === 'monthly' ? t.perMonth : t.perYear}`)
         : '';
+  // A store-loaded monthly plan with no intro phase: say so honestly rather
+  // than silently omitting the offer. Fallback/dev plans skip this note —
+  // the devMode notice already covers the unconfigured state.
+  const showIntroUnavailable = Boolean(
+    selectedPlan && selectedPlan.period === 'monthly' && !intro && !selectedPlan.isFallback,
+  );
 
   const subscribe = async () => {
     setMessage(null);
@@ -204,11 +210,11 @@ export function PaywallScreen() {
             }
             variant="spice"
             icon={Crown}
-            disabled={busy !== null}
+            disabled={busy !== null || !selectedPackage}
             onPress={() => void subscribe()}
             style={styles.subscribe}
           />
-          <Button title={busy === 'restore' ? t.restoring : t.restore} variant="quiet" disabled={busy !== null} onPress={() => void restore()} />
+          <Button title={busy === 'restore' ? t.restoring : t.restore} variant="quiet" disabled={busy !== null || !purchasesAvailable} onPress={() => void restore()} />
         </>
       )}
 
@@ -218,6 +224,7 @@ export function PaywallScreen() {
         </Card>
       ) : null}
 
+      {showIntroUnavailable ? <AppText size={12} muted style={styles.introNote}>{t.introUnavailable}</AppText> : null}
       <AppText size={11.5} muted style={styles.legal}>{isPremium ? t.autoRenew : disclosure || t.autoRenew}</AppText>
       <View style={styles.links}>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)} hitSlop={8}><AppText size={12.5} weight="semibold" muted>{t.terms}</AppText></Pressable>
@@ -251,6 +258,7 @@ const styles = StyleSheet.create({
   devNote: { textAlign: 'center', marginBottom: 12, lineHeight: 17 },
   subscribe: { marginBottom: 6 },
   message: { marginTop: 12 },
+  introNote: { textAlign: 'center', marginTop: 10, lineHeight: 17 },
   legal: { textAlign: 'center', lineHeight: 16, marginTop: 14 },
   links: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 10 },
 });
