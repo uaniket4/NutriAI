@@ -169,7 +169,7 @@ source for allocation exhaustion, which precedes API errors.
 
 ### Scenario results (ESTIMATES — see assumptions)
 
-Assumptions: ₹88/$, Premium ₹199/mo, ~2% payment fee, moderate usage
+Assumptions: ₹88/$, Premium ₹149/mo, ~2% payment fee, moderate usage
 (60 coach + 30 recognition requests/user/month), 10% paying share.
 
 | Scenario | Users | Monthly AI cost (est.) | Infra (est.) | Total (est.) | Cost/active user |
@@ -184,15 +184,15 @@ Assumptions: ₹88/$, Premium ₹199/mo, ~2% payment fee, moderate usage
 ### Free vs Premium economics (ESTIMATES)
 
 - AI cost per **Free** user at moderate usage ≈ $0.09/month (~₹8). At
-  `quota_max` usage it can reach ~$2.7/month (~₹240) — exceeding the ₹199
+  `quota_max` usage it can reach ~$2.7/month (~₹240) — exceeding the ₹149
   Premium price. Quotas bound but do not eliminate this tail risk.
-- Premium net receipts ≈ ₹199 × (1 − ~2%) ≈ ₹195/month.
+- Premium net receipts ≈ ₹149 × (1 − ~2%) ≈ ₹146/month.
 - Contribution margin per paying user is positive at light/moderate usage
   even when all AI cost (including free users') is conservatively allocated
   to paying users; it turns negative under `quota_max` abuse.
-- The **₹19 intro is a one-time payment**, not monthly revenue, and
-  conversion to ₹199/mo is not guaranteed — `modelScenario` only counts
-  `premiumMonthlyPriceInr` as recurring revenue.
+- The **₹19 / 2-day intro offer's billing sequence is unconfirmed** — it is
+  not modeled as recurring revenue, and `modelScenario` only counts
+  `premiumMonthlyPriceInr` (₹149) as recurring revenue.
 - Break-even paying users = `ceil(totalMonthlyCost / netPricePerUser)` —
   e.g. scenario B needs roughly 8–10 paying users to cover ~$130/month.
 

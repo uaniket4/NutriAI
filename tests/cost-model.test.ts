@@ -112,7 +112,7 @@ describe('modelScenario', () => {
     // modelScenario only uses premiumMonthlyPriceInr; intro is documented
   // separately and must never be counted as monthly revenue.
     const s = modelScenario({ activeUsers: 100, usage: 'light', payingShare: 1 }, 'intro');
-    const monthlyOnly = 100 * (199 / MONETIZATION_ASSUMPTIONS.inrPerUsd);
+    const monthlyOnly = 100 * (MONETIZATION_ASSUMPTIONS.premiumMonthlyPriceInr / MONETIZATION_ASSUMPTIONS.inrPerUsd);
     expect(s.grossPremiumRevenueUsd).toBeCloseTo(monthlyOnly, 6);
     expect(s.grossPremiumRevenueUsd).not.toBeCloseTo(
       monthlyOnly + 100 * (19 / MONETIZATION_ASSUMPTIONS.inrPerUsd),

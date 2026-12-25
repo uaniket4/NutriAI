@@ -10,7 +10,7 @@ import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
 import { palette } from '@/theme/palette';
 import { useTheme } from '@/theme/use-theme';
-import { annualSavingsPercent, plansFromPackages, type Plan, type PlanPeriod } from './purchases-core';
+import { annualSavingsPercent, plansFromPackages, TRIAL_OFFER, type Plan, type PlanPeriod } from './purchases-core';
 import { fetchPlans, isUserCancelledPurchase, purchasePlan, restorePurchases } from './purchases-service';
 import { usePremium, usePremiumStore } from './premium-store';
 
@@ -121,6 +121,16 @@ export function PaywallScreen() {
         </Card>
       ) : (
         <>
+          <Card style={[styles.trialCard, { backgroundColor: colors.accentSoft, borderColor: colors.accent }]}>
+            <View style={styles.trialRow}>
+              <View style={styles.trialText}>
+                <Eyebrow>{t.trialBadge}</Eyebrow>
+                <AppText size={20} weight="bold">{TRIAL_OFFER.priceString} · {t.trialDuration}</AppText>
+                <AppText size={12} muted>{t.trialCaption}</AppText>
+              </View>
+              <Sparkles size={22} color={colors.accent} />
+            </View>
+          </Card>
           <View style={styles.plans}>
             {plans.map((plan) => {
               const isSelected = plan.period === selected;
@@ -197,6 +207,9 @@ const styles = StyleSheet.create({
   benefitText: { flex: 1, lineHeight: 19 },
   activeCard: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 16 },
   activeText: { flex: 1, gap: 3 },
+  trialCard: { borderWidth: 1, marginBottom: 14, padding: 16 },
+  trialRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  trialText: { flex: 1, gap: 4 },
   plans: { flexDirection: 'row', gap: 12, marginBottom: 14 },
   plan: { flex: 1, borderRadius: 22, padding: 17, gap: 8, minHeight: 128 },
   planBadge: { position: 'absolute', top: -10, right: 12, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },

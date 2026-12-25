@@ -7,6 +7,7 @@ import {
   hasPremiumEntitlement,
   plansFromPackages,
   premiumExpiresAt,
+  TRIAL_OFFER,
 } from '../src/features/premium/purchases-core';
 
 describe('entitlement parsing', () => {
@@ -33,24 +34,51 @@ describe('plan mapping and fallback pricing', () => {
 
   it('prefers store prices and fills missing periods with fallbacks', () => {
     const plans = plansFromPackages([
-      { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹199.00', price: 199, currencyCode: 'INR' } },
+      { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹149.00', price: 149, currencyCode: 'INR' } },
     ]);
-    expect(plans[0]).toMatchObject({ period: 'monthly', priceString: '₹199.00', isFallback: false });
+    expect(plans[0]).toMatchObject({ period: 'monthly', priceString: '₹149.00', isFallback: false });
     expect(plans[1]).toMatchObject({ period: 'annual', priceString: '₹999', isFallback: true });
   });
 
   it('matches annual packages by product id and ignores unknown packages', () => {
     const plans = plansFromPackages([
-      { identifier: 'custom', product: { identifier: 'nutritone_premium_annual', priceString: '₹1,499.00', price: 1499, currencyCode: 'INR' } },
+      { identifier: 'custom', product: { identifier: 'nutritone_premium_annual', priceString: '₹999.00', price: 999, currencyCode: 'INR' } },
       { identifier: 'weekly', packageType: 'WEEKLY', product: { identifier: 'other', priceString: '₹49', price: 49 } },
     ]);
-    expect(plans[1]).toMatchObject({ period: 'annual', price: 1499, isFallback: false });
+    expect(plans[1]).toMatchObject({ period: 'annual', price: 999, isFallback: false });
     expect(plans[0].isFallback).toBe(true);
   });
 
   it('computes annual savings against 12x monthly', () => {
     expect(annualSavingsPercent(FALLBACK_PLANS)).toBe(44);
     expect(annualSavingsPercent([{ ...FALLBACK_PLANS[0], price: null }, FALLBACK_PLANS[1]])).toBeNull();
+  });
+});
+
+describe('confirmed pricing', () => {
+  it('fallback plans match the confirmed ₹149/month and ₹999/year prices', () => {
+    expect(FALLBACK_PLANS).toEqual([
+      expect.objectContaining({ period: 'monthly', priceString: '₹149', price: 149, currencyCode: 'INR' }),
+      expect.objectContaining({ period: 'annual', priceString: '₹999', price: 999, currencyCode: 'INR' }),
+    ]);
+  });
+
+  it('trial offer is ₹19 for 2 days with no store product until billing is confirmed', () => {
+    expect(TRIAL_OFFER).toMatchObject({
+      priceString: '₹19',
+      price: 19,
+      currencyCode: 'INR',
+      durationDays: 2,
+      productId: null,
+    });
+  });
+
+  it('store packages never produce a trial plan', () => {
+    const plans = plansFromPackages([
+      { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹149', price: 149 } },
+      { identifier: '$rc_annual', packageType: 'ANNUAL', product: { identifier: 'nutritone_premium_annual', priceString: '₹999', price: 999 } },
+    ]);
+    expect(plans.map((plan) => plan.period)).toEqual(['monthly', 'annual']);
   });
 });
 

@@ -25,15 +25,42 @@ export type Plan = {
 };
 
 /**
- * PLACEHOLDER prices shown only until RevenueCat offerings load (or in
+ * Fallback prices shown only until RevenueCat offerings load (or in
  * dev/Expo Go where purchases are unavailable).
- * TODO(Aniket): confirm final pricing before launch — ₹149/month, ₹999/year
- * are proposals, not confirmed prices.
+ * Confirmed pricing: ₹149/month, ₹999/year.
  */
 export const FALLBACK_PLANS: Plan[] = [
   { period: 'monthly', productId: PRODUCT_IDS.monthly, priceString: '₹149', price: 149, currencyCode: 'INR', isFallback: true },
   { period: 'annual', productId: PRODUCT_IDS.annual, priceString: '₹999', price: 999, currencyCode: 'INR', isFallback: true },
 ];
+
+export type TrialOffer = {
+  priceString: string;
+  price: number | null;
+  currencyCode: string | null;
+  durationDays: number;
+  /**
+   * RevenueCat product id for the intro offer.
+   * NULL until the post-trial billing sequence is confirmed by the
+   * business — do NOT invent a product id or wire a purchase flow for
+   * this offer until then. See docs/payments-setup.md.
+   */
+  productId: string | null;
+};
+
+/**
+ * INTERNAL PLACEHOLDER — ₹19 for 2 days. The relationship between this
+ * intro offer and the recurring plans (auto-renew into monthly? annual?
+ * standalone purchase? user chooses after?) is NOT confirmed. The paywall
+ * presents it as information only; no purchase path exists for it yet.
+ */
+export const TRIAL_OFFER: TrialOffer = {
+  priceString: '₹19',
+  price: 19,
+  currencyCode: 'INR',
+  durationDays: 2,
+  productId: null,
+};
 
 /** Minimal shape of RevenueCat CustomerInfo we depend on. */
 export type CustomerInfoLike = {
