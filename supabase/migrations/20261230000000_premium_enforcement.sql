@@ -103,6 +103,15 @@ begin
       using errcode = '22023';
   end if;
 
+  -- Resolve the plan limit BEFORE the usage SELECT: a SELECT INTO here would
+  -- overwrite FOUND and corrupt the not-found branch below.
+  select l.daily_scan_limit into v_limit
+  from public.plan_limits as l
+  where l.plan = case
+    when public.is_premium(v_user_id) then 'premium'
+    else 'free'
+  end;
+
   v_usage_date := (pg_catalog.timezone('UTC', pg_catalog.now()))::date;
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(v_user_id::text || ':' || v_usage_date::text, 0)
@@ -121,13 +130,6 @@ begin
   if found and p_request_id = any(v_request_ids) then
     return 'duplicate';
   end if;
-
-  select l.daily_scan_limit into v_limit
-  from public.plan_limits as l
-  where l.plan = case
-    when public.is_premium(v_user_id) then 'premium'
-    else 'free'
-  end;
 
   if not found then
     if v_limit is null then
@@ -194,6 +196,16 @@ begin
       using errcode = '22023';
   end if;
 
+  -- Resolve the plan limit up front: a SELECT INTO between the usage
+  -- SELECT and the FOUND check would overwrite FOUND and corrupt the
+  -- not-found branch below.
+  select l.daily_scan_limit into v_limit
+  from public.plan_limits as l
+  where l.plan = case
+    when public.is_premium(v_user_id) then 'premium'
+    else 'free'
+  end;
+
   v_usage_date := (pg_catalog.timezone('UTC', pg_catalog.now()))::date;
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(v_user_id::text || ':' || v_usage_date::text, 0)
@@ -251,13 +263,6 @@ begin
   where usage.user_id = v_user_id
     and usage.usage_date = v_usage_date
   for update;
-
-  select l.daily_scan_limit into v_limit
-  from public.plan_limits as l
-  where l.plan = case
-    when public.is_premium(v_user_id) then 'premium'
-    else 'free'
-  end;
 
   if not found then
     if v_limit is null then

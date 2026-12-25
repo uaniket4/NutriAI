@@ -16,6 +16,11 @@ const syncSource = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
+const sharedRcSource = readFileSync(
+  new URL('../supabase/functions/_shared/revenuecat-entitlement.ts', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
 const purchasesServiceSource = readFileSync(
   new URL('../src/features/premium/purchases-service.ts', import.meta.url),
   'utf8',
@@ -53,6 +58,13 @@ describe('premium enforcement migration', () => {
       expect(body).toContain('public.is_premium(v_user_id)');
       expect(body).toContain('daily_scan_limit');
       expect(body).not.toContain('v_count >= 2');
+      // The plan-limit SELECT INTO must run BEFORE the usage SELECT: any
+      // SELECT INTO between them overwrites FOUND and silently corrupts the
+      // not-found branch (verified against a live database — claims were
+      // accepted without writing quota rows).
+      expect(body.indexOf('daily_scan_limit')).toBeLessThan(
+        body.indexOf('from public.food_recognition_daily_usage as usage'),
+      );
     }
     // The legacy 0..2 counter constraint would reject premium usage.
     expect(migrationSource).toContain(
@@ -83,16 +95,14 @@ describe('revenuecat webhook handling', () => {
     expect(webhookSource).toContain('transferred_to');
   });
 
-  it('moves the entitlement to transferred_to and revokes transferred_from', () => {
+  it('resolves transfer users through verified entitlement state', () => {
+    // TRANSFER payloads carry no entitlement fields; both sides are looked
+    // up via the RevenueCat API (see subscription-lifecycle.test.ts).
     const handlerStart = webhookSource.indexOf('async function handleTransfer');
     const handlerEnd = webhookSource.indexOf('Deno.serve(');
     const body = webhookSource.slice(handlerStart, handlerEnd);
-    const toIdx = body.indexOf('for (const userId of transferredTo)');
-    const fromIdx = body.indexOf('for (const userId of transferredFrom)');
-    expect(toIdx).toBeGreaterThan(-1);
-    expect(fromIdx).toBeGreaterThan(toIdx);
-    expect(body.slice(toIdx, fromIdx)).toContain("status: 'active'");
-    expect(body.slice(fromIdx)).toContain("status: 'expired'");
+    expect(body).toContain('fetchPremiumEntitlement');
+    expect(body).toContain("status: state.status === 'active' ? 'active' : 'expired'");
   });
 
   it('revokes access for support-refund cancellations', () => {
@@ -127,25 +137,25 @@ describe('sync-entitlement edge function', () => {
 
   it('verifies against RevenueCat with a server-side secret', () => {
     expect(syncSource).toContain("Deno.env.get('REVENUECAT_SECRET_API_KEY')");
-    expect(syncSource).toContain('api.revenuecat.com/v1');
-    expect(syncSource).toContain('/subscribers/');
+    expect(syncSource).toContain('fetchPremiumEntitlement');
+    expect(sharedRcSource).toContain('api.revenuecat.com/v1');
+    expect(sharedRcSource).toContain('/subscribers/');
   });
 
   it('maps RevenueCat stores onto the subscriptions.store constraint', () => {
     for (const value of ['APP_STORE', 'PLAY_STORE', 'STRIPE', 'PROMOTIONAL', 'OTHER']) {
-      expect(syncSource).toContain(`'${value}'`);
+      expect(sharedRcSource).toContain(`'${value}'`);
     }
   });
 
   it('does not create subscription rows for users who never subscribed', () => {
-    const noEntitlementIdx = syncSource.indexOf('if (!entitlement)');
-    const upsertIdx = syncSource.indexOf(".from('subscriptions').upsert(");
-    expect(noEntitlementIdx).toBeGreaterThan(-1);
-    expect(upsertIdx).toBeGreaterThan(noEntitlementIdx);
-    // The no-entitlement path only revokes an existing row.
-    const guard = syncSource.slice(noEntitlementIdx, upsertIdx);
+    const noneIdx = syncSource.indexOf("state.status === 'none'");
+    expect(noneIdx).toBeGreaterThan(-1);
+    const guard = syncSource.slice(noneIdx);
+    // The none path only revokes an existing row before returning early.
     expect(guard).toContain(".eq('user_id', userId)");
     expect(guard).toContain('existing');
+    expect(guard).toContain("return jsonResponse({ premium: false, expires_at: null }, 200);");
   });
 });
 

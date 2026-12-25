@@ -6,6 +6,8 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { fetchPremiumEntitlement } from '../_shared/revenuecat-entitlement.ts';
+
 const ACTIVE_EVENTS = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 'PRODUCT_CHANGE', 'NON_RENEWING_PURCHASE']);
 const INACTIVE_EVENTS = new Set(['EXPIRATION', 'SUBSCRIPTION_PAUSED']);
 const CANCELLED_EVENTS = new Set(['CANCELLATION']);
@@ -137,26 +139,28 @@ async function handleTransfer(
     return new Response('ok (transfer without mapped users)', { status: 200 });
   }
 
-  const eventAt = new Date(eventAtMs).toISOString();
-  const toExpiry = event.expiration_at_ms ? new Date(event.expiration_at_ms).toISOString() : null;
-
-  // The subscription moves to the destination users with the event's
-  // entitlement state; the source users lose it immediately.
-  for (const userId of transferredTo) {
-    const result = await applySubscriptionEvent(supabase, userId, eventAtMs, 'TRANSFER', {
-      ...eventFields(event),
-      status: 'active',
-      expires_at: toExpiry,
-    });
-    if (result === 'error') return new Response('Database error', { status: 500 });
+  // The TRANSFER payload carries no entitlement fields (no expiration,
+  // product or entitlement ids), so 'active' cannot be granted from the
+  // event alone — a null expires_at would leave the destination on Free.
+  // RevenueCat's own guidance is to verify entitlement state via the API.
+  const secret = Deno.env.get('REVENUECAT_SECRET_API_KEY');
+  if (!secret) {
+    console.error('TRANSFER received but entitlement verification is not configured');
+    return new Response('Server misconfigured', { status: 500 });
   }
-  for (const userId of transferredFrom) {
+
+  for (const userId of [...transferredTo, ...transferredFrom]) {
+    const state = await fetchPremiumEntitlement(secret, userId);
+    if (state.status === 'error') {
+      // Let RevenueCat retry the webhook rather than writing a guess.
+      return new Response('Database error', { status: 500 });
+    }
     const result = await applySubscriptionEvent(supabase, userId, eventAtMs, 'TRANSFER', {
-      entitlement: event.entitlement_ids?.[0] ?? 'premium',
-      product_id: event.product_id ?? null,
-      store: event.store ?? null,
-      status: 'expired',
-      expires_at: eventAt,
+      entitlement: 'premium',
+      product_id: state.productId,
+      store: state.store,
+      status: state.status === 'active' ? 'active' : 'expired',
+      expires_at: state.expiresAt,
     });
     if (result === 'error') return new Response('Database error', { status: 500 });
   }
