@@ -127,6 +127,12 @@ export async function fetchPlans(): Promise<OfferingPlans> {
 
 export type EntitlementSync = { premium: boolean; expiresAt: string | null };
 
+// subscriptions.expires_at is a timestamptz; lifetime grants are stored as
+// 'infinity', which is not a displayable date — normalize it to null.
+function syncExpiresAt(value: unknown): string | null {
+  return typeof value === 'string' && value !== 'infinity' ? value : null;
+}
+
 /**
  * Asks the sync-entitlement Edge Function to mirror the latest RevenueCat
  * entitlement into public.subscriptions immediately, bridging the gap
@@ -140,7 +146,10 @@ export async function syncEntitlement(): Promise<EntitlementSync | null> {
       method: 'POST',
     });
     if (error || !data || typeof data.premium !== 'boolean') return null;
-    return { premium: data.premium, expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : null };
+    // The edge function returns snake_case expires_at.
+    const rawExpiry = (data as { expires_at?: unknown; expiresAt?: unknown }).expires_at
+      ?? (data as { expiresAt?: unknown }).expiresAt;
+    return { premium: data.premium, expiresAt: syncExpiresAt(rawExpiry) };
   } catch {
     return null;
   }
