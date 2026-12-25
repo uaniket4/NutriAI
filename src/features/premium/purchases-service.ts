@@ -2,6 +2,8 @@ import { Platform } from 'react-native';
 import type PurchasesType from 'react-native-purchases';
 import type { CustomerInfo, PurchasesPackage } from 'react-native-purchases';
 
+import { requireSupabase } from '@/lib/supabase';
+
 import {
   availabilityFor,
   hasPremiumEntitlement,
@@ -104,10 +106,32 @@ export async function fetchPlans(): Promise<OfferingPlans> {
   return { plans: plansFromPackages(packages as unknown as PackageLike[], Platform.OS), packages };
 }
 
+export type EntitlementSync = { premium: boolean; expiresAt: string | null };
+
+/**
+ * Asks the sync-entitlement Edge Function to mirror the latest RevenueCat
+ * entitlement into public.subscriptions immediately, bridging the gap
+ * between a completed purchase and the RevenueCat webhook. The user id is
+ * taken from the verified JWT server-side; failures are non-fatal — the
+ * webhook remains the authoritative path.
+ */
+export async function syncEntitlement(): Promise<EntitlementSync | null> {
+  try {
+    const { data, error } = await requireSupabase().functions.invoke<EntitlementSync>('sync-entitlement', {
+      method: 'POST',
+    });
+    if (error || !data || typeof data.premium !== 'boolean') return null;
+    return { premium: data.premium, expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : null };
+  } catch {
+    return null;
+  }
+}
+
 export async function purchasePlan(pkg: PurchasesPackage): Promise<PremiumState> {
   const mod = loadModule();
   if (!mod || !isPurchasesReady()) throw new Error('Purchases are not available in this build yet.');
   const { customerInfo } = await mod.purchasePackage(pkg);
+  await syncEntitlement();
   return premiumStateFromCustomerInfo(customerInfo);
 }
 
@@ -115,6 +139,7 @@ export async function restorePurchases(): Promise<PremiumState> {
   const mod = loadModule();
   if (!mod || !isPurchasesReady()) throw new Error('Purchases are not available in this build yet.');
   const info = await mod.restorePurchases();
+  await syncEntitlement();
   return premiumStateFromCustomerInfo(info);
 }
 

@@ -10,7 +10,16 @@ const ACTIVE_EVENTS = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 
 const INACTIVE_EVENTS = new Set(['EXPIRATION', 'SUBSCRIPTION_PAUSED']);
 const CANCELLED_EVENTS = new Set(['CANCELLATION']);
 const BILLING_EVENTS = new Set(['BILLING_ISSUE']);
-const KNOWN_EVENTS = new Set([...ACTIVE_EVENTS, ...INACTIVE_EVENTS, ...CANCELLED_EVENTS, ...BILLING_EVENTS]);
+// SUBSCRIPTION_EXTENDED and TRANSFER are handled by dedicated paths below;
+// they are still recognised event types so they are never mistaken for
+// unknown events.
+const KNOWN_EVENTS = new Set([...ACTIVE_EVENTS, ...INACTIVE_EVENTS, ...CANCELLED_EVENTS, ...BILLING_EVENTS, 'SUBSCRIPTION_EXTENDED', 'TRANSFER']);
+
+// Statuses that grant premium while expires_at is in the future. Mirrors
+// public.is_premium() in the premium_enforcement migration.
+const PREMIUM_GRANTING_STATUSES = new Set(['active', 'cancelled', 'billing_issue']);
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function statusForEvent(type: string): string {
   if (ACTIVE_EVENTS.has(type)) return 'active';
@@ -29,6 +38,131 @@ function secretsMatch(provided: string | null, expected: string): boolean {
   return diff === 0;
 }
 
+type ServiceClient = ReturnType<typeof createClient>;
+
+type EventFields = {
+  entitlement?: string;
+  product_id?: string | null;
+  store?: string | null;
+  status: string;
+  expires_at: string | null;
+};
+
+/**
+ * Ordering-guarded upsert for one user. Skips the write when a
+ * newer-or-equal event was already applied, so a delayed EXPIRATION cannot
+ * regress a later RENEWAL. In 'extend' mode the later of the stored and
+ * incoming expiry wins and a premium-granting stored status is preserved.
+ */
+async function applySubscriptionEvent(
+  supabase: ServiceClient,
+  userId: string,
+  eventAtMs: number,
+  eventType: string,
+  fields: EventFields,
+  mode: 'replace' | 'extend' = 'replace',
+): Promise<'applied' | 'stale' | 'error'> {
+  const { data: existing, error: lookupError } = await supabase
+    .from('subscriptions')
+    .select('last_event_at, expires_at, status')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (lookupError) {
+    console.error('subscriptions lookup failed', lookupError);
+    return 'error';
+  }
+  if (existing?.last_event_at && new Date(existing.last_event_at).getTime() >= eventAtMs) {
+    return 'stale';
+  }
+
+  let status = fields.status;
+  let expiresAt = fields.expires_at;
+  if (mode === 'extend') {
+    const storedExpiry = existing?.expires_at ? new Date(existing.expires_at).getTime() : null;
+    const eventExpiry = expiresAt ? new Date(expiresAt).getTime() : null;
+    const candidates = [storedExpiry, eventExpiry].filter((value): value is number => value !== null);
+    if (candidates.length > 0) {
+      expiresAt = new Date(Math.max(...candidates)).toISOString();
+    }
+    if (existing?.status && PREMIUM_GRANTING_STATUSES.has(existing.status)) {
+      status = existing.status;
+    }
+  }
+
+  const { error } = await supabase.from('subscriptions').upsert(
+    {
+      user_id: userId,
+      entitlement: fields.entitlement ?? 'premium',
+      product_id: fields.product_id ?? null,
+      store: fields.store ?? null,
+      status,
+      expires_at: expiresAt,
+      revenuecat_app_user_id: userId,
+      last_event_type: eventType,
+      last_event_at: new Date(eventAtMs).toISOString(),
+    },
+    { onConflict: 'user_id' },
+  );
+
+  if (error) {
+    console.error('subscriptions upsert failed', error);
+    return 'error';
+  }
+  return 'applied';
+}
+
+function eventFields(event: any): EventFields {
+  return {
+    entitlement: (event.entitlement_ids?.[0] as string | undefined) ?? 'premium',
+    product_id: event.product_id ?? null,
+    store: event.store ?? null,
+    status: statusForEvent(event.type),
+    expires_at: event.expiration_at_ms ? new Date(event.expiration_at_ms).toISOString() : null,
+  };
+}
+
+function uuidList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === 'string' && uuidPattern.test(entry));
+}
+
+async function handleTransfer(
+  supabase: ServiceClient,
+  event: any,
+  eventAtMs: number,
+): Promise<Response> {
+  const transferredTo = uuidList(event.transferred_to);
+  const transferredFrom = uuidList(event.transferred_from);
+  if (transferredTo.length === 0 && transferredFrom.length === 0) {
+    return new Response('ok (transfer without mapped users)', { status: 200 });
+  }
+
+  const eventAt = new Date(eventAtMs).toISOString();
+  const toExpiry = event.expiration_at_ms ? new Date(event.expiration_at_ms).toISOString() : null;
+
+  // The subscription moves to the destination users with the event's
+  // entitlement state; the source users lose it immediately.
+  for (const userId of transferredTo) {
+    const result = await applySubscriptionEvent(supabase, userId, eventAtMs, 'TRANSFER', {
+      ...eventFields(event),
+      status: 'active',
+      expires_at: toExpiry,
+    });
+    if (result === 'error') return new Response('Database error', { status: 500 });
+  }
+  for (const userId of transferredFrom) {
+    const result = await applySubscriptionEvent(supabase, userId, eventAtMs, 'TRANSFER', {
+      entitlement: event.entitlement_ids?.[0] ?? 'premium',
+      product_id: event.product_id ?? null,
+      store: event.store ?? null,
+      status: 'expired',
+      expires_at: eventAt,
+    });
+    if (result === 'error') return new Response('Database error', { status: 500 });
+  }
+  return new Response('ok', { status: 200 });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
@@ -45,63 +179,59 @@ Deno.serve(async (req: Request) => {
   }
 
   const event = payload?.event;
-  const appUserId: string | undefined = event?.app_user_id;
-  if (!event?.type || !appUserId) return new Response('Missing event', { status: 400 });
+  if (!event?.type) return new Response('Missing event', { status: 400 });
 
+  const eventAtMs = Number(event.event_timestamp_ms);
+  if (!Number.isFinite(eventAtMs) || eventAtMs <= 0) {
+    return new Response('Missing event timestamp', { status: 400 });
+  }
+
+  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+
+  // TRANSFER carries transferred_from/transferred_to arrays instead of a
+  // single mappable user id, so it is handled before the UUID gate.
+  if (event.type === 'TRANSFER') {
+    return await handleTransfer(supabase, event, eventAtMs);
+  }
+
+  const appUserId: string | undefined = event.app_user_id;
   // app_user_id is the Supabase user UUID (set via Purchases.logIn).
   // Anonymous RevenueCat ids ($RCAnonymousID:...) cannot be mapped; ack + skip.
-  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidPattern.test(appUserId)) return new Response('ok (anonymous, skipped)', { status: 200 });
+  if (!appUserId || !uuidPattern.test(appUserId)) {
+    return new Response('ok (anonymous, skipped)', { status: 200 });
+  }
 
   // Unknown event types (TEST, experimental, future RC events) must not
   // mutate subscription state — an unrecognised type would otherwise map to
   // 'inactive' and could cancel a paying user's entitlement.
   if (!KNOWN_EVENTS.has(event.type)) return new Response('ok (unhandled event type)', { status: 200 });
 
-  const eventAtMs = Number(event.event_timestamp_ms);
-  if (!Number.isFinite(eventAtMs) || eventAtMs <= 0) {
-    return new Response('Missing event timestamp', { status: 400 });
-  }
-  const eventAt = new Date(eventAtMs).toISOString();
-
-  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-
-  // Ordering guard: RevenueCat retries and may deliver events out of order.
-  // Skip the write when a newer-or-equal event was already applied, so a
-  // delayed EXPIRATION cannot regress a later RENEWAL.
-  const { data: existing, error: lookupError } = await supabase
-    .from('subscriptions')
-    .select('last_event_at')
-    .eq('user_id', appUserId)
-    .maybeSingle();
-  if (lookupError) {
-    console.error('subscriptions lookup failed', lookupError);
-    return new Response('Database error', { status: 500 });
-  }
-  if (existing?.last_event_at && new Date(existing.last_event_at).getTime() >= eventAtMs) {
-    return new Response('ok (stale or duplicate event)', { status: 200 });
+  if (event.type === 'SUBSCRIPTION_EXTENDED') {
+    // Support- or promotion-driven extension: keep the granting status and
+    // never shorten an already-later expiry.
+    const result = await applySubscriptionEvent(
+      supabase,
+      appUserId,
+      eventAtMs,
+      'SUBSCRIPTION_EXTENDED',
+      { ...eventFields(event), status: 'active' },
+      'extend',
+    );
+    if (result === 'error') return new Response('Database error', { status: 500 });
+    if (result === 'stale') return new Response('ok (stale or duplicate event)', { status: 200 });
+    return new Response('ok', { status: 200 });
   }
 
-  const expiresAt = event.expiration_at_ms ? new Date(event.expiration_at_ms).toISOString() : null;
-
-  const { error } = await supabase.from('subscriptions').upsert(
-    {
-      user_id: appUserId,
-      entitlement: (event.entitlement_ids?.[0] as string | undefined) ?? 'premium',
-      product_id: event.product_id ?? null,
-      store: event.store ?? null,
-      status: statusForEvent(event.type),
-      expires_at: expiresAt,
-      revenuecat_app_user_id: appUserId,
-      last_event_type: event.type,
-      last_event_at: eventAt,
-    },
-    { onConflict: 'user_id' },
-  );
-
-  if (error) {
-    console.error('subscriptions upsert failed', error);
-    return new Response('Database error', { status: 500 });
+  const fields = eventFields(event);
+  if (event.type === 'CANCELLATION' && event.cancel_reason === 'CUSTOMER_SUPPORT') {
+    // A support refund revokes access immediately — do not wait for the
+    // stored expires_at, which may still be in the future.
+    fields.status = 'expired';
+    fields.expires_at = new Date(eventAtMs).toISOString();
   }
+
+  const result = await applySubscriptionEvent(supabase, appUserId, eventAtMs, event.type, fields);
+  if (result === 'error') return new Response('Database error', { status: 500 });
+  if (result === 'stale') return new Response('ok (stale or duplicate event)', { status: 200 });
   return new Response('ok', { status: 200 });
 });

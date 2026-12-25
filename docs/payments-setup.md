@@ -26,6 +26,16 @@ The ₹19 offer is an **introductory pricing phase on the monthly subscription**
 - Server mirror: RevenueCat webhook → `supabase/functions/revenuecat-webhook`
   → `public.subscriptions` (RLS: users read only their own row; ordering
   guard via `last_event_at` prevents stale events regressing state).
+- `supabase/functions/sync-entitlement` closes the purchase→webhook gap: the
+  app calls it after purchase/restore, it verifies the entitlement against
+  the RevenueCat REST API with `REVENUECAT_SECRET_API_KEY`, and upserts the
+  same `subscriptions` row. The user id comes only from the verified JWT.
+- Server-side enforcement lives in migration `20261230000000_premium_enforcement.sql`:
+  `public.is_premium()` (unexpired row in active/cancelled/billing_issue),
+  `public.plan_limits` (Free 2 scans/5 coach msgs, Premium 10/50 — update
+  rows via service role to retune), and per-plan caps inside
+  `claim_food_recognition`, `claim_food_recognition_v2` and
+  `reserve_coach_inference`.
 
 ## Platform compatibility findings
 
@@ -68,13 +78,19 @@ hardcoded strings.
    `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY`.
    These are public keys, safe in the app; never put secret keys in env
    vars prefixed `EXPO_PUBLIC_`.
-5. **Supabase**: apply migration `20261224000000_subscriptions.sql`
-   (`supabase db push`), deploy the webhook
-   (`supabase functions deploy revenuecat-webhook --no-verify-jwt`), set
-   secret `REVENUECAT_WEBHOOK_SECRET` to a long random value, then in
-   RevenueCat → Integrations → Webhooks add the function URL
+5. **Supabase**: apply migrations `20261227000000_subscriptions.sql`,
+   `20261228000000_export_subscriptions.sql`,
+   `20261229000000_subscription_event_ordering.sql` and
+   `20261230000000_premium_enforcement.sql`
+   (`supabase db push`), deploy the functions
+   (`supabase functions deploy revenuecat-webhook --no-verify-jwt` and
+   `supabase functions deploy sync-entitlement`), set secrets
+   `REVENUECAT_WEBHOOK_SECRET` (long random value, also the webhook
+   Authorization header) and `REVENUECAT_SECRET_API_KEY` (RevenueCat secret
+   API key for the REST verify call), then in
+   RevenueCat → Integrations → Webhooks add the webhook function URL
    (`https://<project-ref>.functions.supabase.co/revenuecat-webhook`) with
-   the same value as the Authorization header.
+   the same secret value.
 6. **Dev build**: RevenueCat needs native code — Expo Go will show the
    dev-mode paywall. Build with EAS:
    `npx eas-cli build --profile development`, install on a device,

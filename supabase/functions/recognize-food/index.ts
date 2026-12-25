@@ -469,7 +469,7 @@ Deno.serve(async (request: Request) => {
       }
       if (claimStatus === 'limit') {
         await trackUsage('rate_limited', 'daily_limit');
-        throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used both food recognitions available today.');
+        throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used all food recognitions available today.');
       }
       if (claimStatus === 'duplicate') {
         await trackUsage('duplicate_processing', 'duplicate_request');
@@ -482,7 +482,7 @@ Deno.serve(async (request: Request) => {
     } else if (claim) {
       if (claim.status === 'limit') {
         await trackUsage('rate_limited', 'daily_limit');
-        throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used both food recognitions available today.');
+        throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used all food recognitions available today.');
       }
       if (claim.status === 'duplicate') {
         await trackUsage('duplicate_processing', 'duplicate_request');
