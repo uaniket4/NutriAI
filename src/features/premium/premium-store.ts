@@ -4,6 +4,7 @@ import type { PurchasesAvailability } from './purchases-core';
 import {
   configurePurchases,
   fetchPremiumState,
+  fetchServerPremiumState,
   getPurchasesAvailability,
   onCustomerInfoUpdate,
   signOutPurchasesUser,
@@ -43,7 +44,14 @@ export const usePremiumStore = create<PremiumStore>()((set, get) => ({
   },
   refresh: async () => {
     try {
-      get().setPremiumState(await fetchPremiumState());
+      // The subscriptions-row check is what quota functions enforce, so it
+      // wins when reachable; RevenueCat CustomerInfo is the fallback (and
+      // still supplies expiresAt for display).
+      const [client, server] = await Promise.all([fetchPremiumState(), fetchServerPremiumState()]);
+      get().setPremiumState({
+        isPremium: server?.isPremium ?? client.isPremium,
+        expiresAt: client.expiresAt,
+      });
     } catch {
       // Keep last known state; paywall surfaces its own errors.
     }

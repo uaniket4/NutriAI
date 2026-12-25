@@ -96,6 +96,25 @@ export async function fetchPremiumState(): Promise<PremiumState> {
   return premiumStateFromCustomerInfo(info);
 }
 
+/**
+ * Server-truth entitlement check via the is_premium() RPC — the same
+ * predicate the quota functions enforce. Returns null when it cannot be
+ * resolved (signed out, offline, RPC missing) so callers can fall back to
+ * the RevenueCat state.
+ */
+export async function fetchServerPremiumState(): Promise<PremiumState | null> {
+  try {
+    const { data: sessionData } = await requireSupabase().auth.getSession();
+    const userId = sessionData.session?.user.id;
+    if (!userId) return null;
+    const { data, error } = await requireSupabase().rpc('is_premium', { p_user_id: userId });
+    if (error || typeof data !== 'boolean') return null;
+    return { isPremium: data, expiresAt: null };
+  } catch {
+    return null;
+  }
+}
+
 export type OfferingPlans = { plans: Plan[]; packages: PurchasesPackage[] };
 
 export async function fetchPlans(): Promise<OfferingPlans> {

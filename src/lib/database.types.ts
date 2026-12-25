@@ -310,6 +310,14 @@ export type Database = {
         Args: Record<string, never>;
         Returns: null;
       };
+      is_premium: {
+        Args: { p_user_id: string };
+        Returns: boolean;
+      };
+      get_nutrition_insights: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
