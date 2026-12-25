@@ -9,8 +9,24 @@ import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
 
 export default function IndexRoute() {
-  const { session, authLoading, profile, profileLoading, error, refreshProfile, retrySession } = useAuth();
+  const { session, sessionStatus, authLoading, profile, profileLoading, error, refreshProfile, retrySession } = useAuth();
   const t = getMessages(useAppStore((state) => state.language));
+  if (authLoading) {
+    return <Screen scroll={false}><FeedbackState type="loading" title={t.auth.restoringAccount} description={t.auth.restoreDescription} /></Screen>;
+  }
+  if (sessionStatus === 'recovering') {
+    return (
+      <Screen scroll={false}>
+        <FeedbackState
+          type="loading"
+          title={t.auth.connectionInterrupted}
+          description={t.auth.connectionInterruptedDescription}
+          actionLabel={t.auth.tryAgain}
+          onAction={retrySession}
+        />
+      </Screen>
+    );
+  }
   if (error) {
     return (
       <Screen scroll={false}>
@@ -29,7 +45,7 @@ export default function IndexRoute() {
     );
   }
   const route = decideEntryRoute({
-    loading: authLoading || profileLoading,
+    loading: profileLoading,
     hasSession: Boolean(session),
     profile,
   });

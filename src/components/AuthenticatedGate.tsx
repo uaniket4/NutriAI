@@ -18,11 +18,24 @@ export function AuthenticatedGate({
   allowIncompleteProfile = false,
   redirectCompleteProfile = false,
 }: Props) {
-  const { session, authLoading, profile, profileLoading, error, refreshProfile, retrySession } = useAuth();
+  const { session, sessionStatus, authLoading, profile, profileLoading, error, refreshProfile, retrySession } = useAuth();
   const t = getMessages(useAppStore((state) => state.language));
 
-  if (authLoading || (session && profileLoading)) {
+  if (authLoading || (sessionStatus === 'authenticated' && profileLoading)) {
     return <Screen scroll={false}><FeedbackState type="loading" title={t.auth.restoringAccount} description={t.auth.restoreDescription} /></Screen>;
+  }
+  if (sessionStatus === 'recovering' && !session) {
+    return (
+      <Screen scroll={false}>
+        <FeedbackState
+          type="loading"
+          title={t.auth.connectionInterrupted}
+          description={t.auth.connectionInterruptedDescription}
+          actionLabel={t.auth.tryAgain}
+          onAction={retrySession}
+        />
+      </Screen>
+    );
   }
   if (!session) return <Redirect href="/login" />;
   if (error) {

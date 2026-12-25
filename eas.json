@@ -17,6 +17,10 @@
       "environment": "preview",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://mprmnvupuksgtgmiifdl.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_Pe0ruCTh-jahTveB8_hQsQ_Jal7DyjA"
       }
     },
     "production": {
