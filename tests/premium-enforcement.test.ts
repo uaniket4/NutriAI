@@ -21,6 +21,11 @@ const sharedRcSource = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
+const lifetimeSource = readFileSync(
+  new URL('../supabase/migrations/20261231000000_is_premium_lifetime_grants.sql', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
 const purchasesServiceSource = readFileSync(
   new URL('../src/features/premium/purchases-service.ts', import.meta.url),
   'utf8',
@@ -48,6 +53,17 @@ describe('premium enforcement migration', () => {
     expect(migrationSource).toContain(
       'grant execute on function public.is_premium(uuid) to authenticated, service_role',
     );
+  });
+
+  it('is_premium accepts non-expiring grants but not revoked rows', () => {
+    // Lifetime/promotional RevenueCat entitlements have no expires_date; the
+    // writers store expires_at = null. The status filter still excludes
+    // 'expired'/'inactive' rows, so null alone cannot grant premium.
+    expect(lifetimeSource).toContain('s.expires_at is null or s.expires_at > pg_catalog.now()');
+    expect(lifetimeSource).toContain("s.status in ('active', 'cancelled', 'billing_issue')");
+    expect(lifetimeSource).not.toContain('s.expires_at is not null');
+    // The function is replaced, not duplicated.
+    expect(lifetimeSource).toContain('create or replace function public.is_premium(p_user_id uuid)');
   });
 
   it('scan claims resolve the daily cap per plan instead of a hardcoded 2', () => {
