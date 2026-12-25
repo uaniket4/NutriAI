@@ -80,14 +80,45 @@ async function applySubscriptionEvent(
   let status = fields.status;
   let expiresAt = fields.expires_at;
   if (mode === 'extend') {
-    const storedExpiry = existing?.expires_at ? new Date(existing.expires_at).getTime() : null;
-    const eventExpiry = expiresAt ? new Date(expiresAt).getTime() : null;
-    const candidates = [storedExpiry, eventExpiry].filter((value): value is number => value !== null);
-    if (candidates.length > 0) {
-      expiresAt = new Date(Math.max(...candidates)).toISOString();
+    // 'infinity' (verified lifetime grants) parses to an invalid Date — it
+    // is not a finite candidate and must never be shortened by a dated
+    // extension event.
+    const isInfinite = (value: string | null | undefined) =>
+      typeof value === 'string' && !Number.isFinite(new Date(value).getTime());
+    if (isInfinite(existing?.expires_at) || isInfinite(expiresAt)) {
+      expiresAt = 'infinity';
+    } else {
+      const storedMs = existing?.expires_at ? new Date(existing.expires_at).getTime() : null;
+      const eventMs = expiresAt ? new Date(expiresAt).getTime() : null;
+      const candidates = [storedMs, eventMs].filter((value): value is number => value !== null);
+      if (candidates.length > 0) {
+        expiresAt = new Date(Math.max(...candidates)).toISOString();
+      }
     }
     if (existing?.status && PREMIUM_GRANTING_STATUSES.has(existing.status)) {
       status = existing.status;
+    }
+  }
+
+  // A granting status must never be written with a null expires_at — the
+  // subscriptions_granting_requires_expiry constraint rejects it, and an
+  // unbounded grant is never correct. Payloads missing expiration_at_ms are
+  // resolved against the RevenueCat API; 'infinity' is only stored for a
+  // verified lifetime entitlement. The event-derived status (e.g.
+  // 'cancelled') is preserved when the grant itself is confirmed.
+  if (PREMIUM_GRANTING_STATUSES.has(status) && expiresAt === null) {
+    const secret = Deno.env.get('REVENUECAT_SECRET_API_KEY');
+    if (!secret) {
+      console.error('granting event without expiry but entitlement verification is not configured');
+      return 'error';
+    }
+    const state = await fetchPremiumEntitlement(secret, userId);
+    if (state.status === 'error') return 'error';
+    if (state.status === 'active') {
+      expiresAt = state.expiresAt;
+    } else {
+      status = 'expired';
+      expiresAt = new Date(eventAtMs).toISOString();
     }
   }
 

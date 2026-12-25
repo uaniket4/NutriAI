@@ -15,6 +15,11 @@ const serviceSource = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
+const localDateSource = readFileSync(
+  new URL('../supabase/migrations/20270103000000_insights_local_date.sql', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
 const screenSource = readFileSync(
   new URL('../src/features/progress/ProgressScreen.tsx', import.meta.url),
   'utf8',
@@ -54,6 +59,15 @@ describe('get_nutrition_insights migration', () => {
     );
   });
 
+  it('accepts the caller\'s local date so grouping follows meal_logs.log_date', () => {
+    expect(localDateSource).toContain('p_today date default null');
+    expect(localDateSource).toContain('coalesce(p_today');
+    // The signature change requires drop + recreate, not or-replace.
+    expect(localDateSource).toContain('drop function public.get_nutrition_insights()');
+    expect(serviceSource).toContain('p_today: getLocalLogDate()');
+    expect(serviceSource).toContain("from '@/features/meals/meal-date'");
+  });
+
   it('aggregates only real meal-log snapshot columns', () => {
     expect(migrationSource).toContain('public.meal_logs');
     expect(migrationSource).toContain('public.meal_log_items');
@@ -66,7 +80,7 @@ describe('get_nutrition_insights migration', () => {
 
 describe('insights service and premium store', () => {
   it('calls the RPC with a request timeout and maps premium_required', () => {
-    expect(serviceSource).toContain("rpc('get_nutrition_insights')");
+    expect(serviceSource).toContain("rpc('get_nutrition_insights'");
     expect(serviceSource).toContain('withRequestTimeout');
     expect(serviceSource).toContain('premium_required');
     expect(serviceSource).toContain('PremiumRequiredError');

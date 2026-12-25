@@ -1,5 +1,6 @@
 import { requireSupabase } from '@/lib/supabase';
 import { withRequestTimeout } from '@/lib/request-timeout';
+import { getLocalLogDate } from '@/features/meals/meal-date';
 
 const READ_TIMEOUT_MS = 20_000;
 
@@ -52,7 +53,10 @@ function isInsightDay(value: unknown): value is RawInsightDay {
  */
 export async function fetchNutritionInsights(): Promise<NutritionInsights> {
   const { data, error } = await withRequestTimeout(
-    requireSupabase().rpc('get_nutrition_insights'),
+    // meal_logs.log_date is the user's local diary date, so the analysis
+    // window must be anchored to the device's local today — a meal logged at
+    // 1:00 am IST is already "today" locally while UTC is still yesterday.
+    requireSupabase().rpc('get_nutrition_insights', { p_today: getLocalLogDate() }),
     READ_TIMEOUT_MS,
     'Loading nutrition insights timed out. Check your connection and try again.',
   );

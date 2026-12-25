@@ -6,7 +6,8 @@
 export type PremiumEntitlementState = {
   /** 'none' = RevenueCat has no premium entitlement; 'error' = lookup failed. */
   status: 'active' | 'expired' | 'none' | 'error';
-  /** Effective access-end timestamp (ISO) or null for lifetime/none. */
+  /** Effective access-end timestamp (ISO), 'infinity' for a verified
+   *  lifetime/non-expiring grant, or null for none. */
   expiresAt: string | null;
   productId: string | null;
   /** Mapped onto the subscriptions.store check constraint. */
@@ -52,7 +53,9 @@ function laterIso(a: string | null, b: string | null): string | null {
  *    we additionally take the later of the two defensively.
  *  - A refunded subscription (subscriptions[product].refunded_at set) never
  *    grants premium, regardless of dates.
- *  - A null effective expiry means a non-expiring (lifetime/promo) grant.
+ *  - A null effective expiry means a non-expiring (lifetime/promo) grant,
+ *    reported as 'infinity' so subscriptions rows always carry a concrete
+ *    access-end timestamp (enforced by subscriptions_granting_requires_expiry).
  */
 export async function fetchPremiumEntitlement(
   secretApiKey: string,
@@ -104,7 +107,10 @@ export async function fetchPremiumEntitlement(
   return {
     status: isActive ? 'active' : 'expired',
     // A refunded grant ends at the refund timestamp, not the period end.
-    expiresAt: refunded ? refundedRaw : effectiveExpiry,
+    // A verified lifetime grant is 'infinity', never null.
+    expiresAt: refunded
+      ? refundedRaw
+      : effectiveExpiry ?? (isActive ? 'infinity' : null),
     productId,
     store,
   };

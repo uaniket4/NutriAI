@@ -21,6 +21,11 @@ const migrationSource = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
+const expiryGuardSource = readFileSync(
+  new URL('../supabase/migrations/20270102000000_subscription_expiry_guard.sql', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
 describe('TRANSFER webhook', () => {
   it('verifies entitlements via the RevenueCat API instead of trusting event fields', () => {
     // The official TRANSFER payload carries no expiration_at_ms,
@@ -77,5 +82,30 @@ describe('premium status definition', () => {
   it('billing_issue remains a premium-granting status', () => {
     expect(migrationSource).toContain("s.status in ('active', 'cancelled', 'billing_issue')");
     expect(webhookSource).toContain("'billing_issue'");
+  });
+});
+
+describe('granting writes always carry an access-end', () => {
+  it('the database rejects granting statuses with null expires_at', () => {
+    expect(expiryGuardSource).toContain('subscriptions_granting_requires_expiry');
+    expect(expiryGuardSource).toContain("status not in ('active', 'cancelled', 'billing_issue')");
+    expect(expiryGuardSource).toContain('expires_at is not null');
+  });
+
+  it('lifetime grants are stored as infinity, never null', () => {
+    expect(sharedSource).toContain("'infinity'");
+    expect(sharedSource).toContain('effectiveExpiry ?? (isActive ? \'infinity\' : null)');
+  });
+
+  it('the webhook verifies granting events that lack expiration_at_ms', () => {
+    // A payload missing expiration must not reach the upsert as
+    // status=granting + expires_at=null; it is resolved via the API first.
+    expect(webhookSource).toContain('PREMIUM_GRANTING_STATUSES.has(status) && expiresAt === null');
+    expect(webhookSource).toContain('fetchPremiumEntitlement');
+  });
+
+  it('extend mode never shortens a stored infinity grant', () => {
+    expect(webhookSource).toContain("expiresAt = 'infinity'");
+    expect(webhookSource).toContain('Number.isFinite');
   });
 });

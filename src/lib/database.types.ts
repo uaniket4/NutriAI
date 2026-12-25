@@ -315,7 +315,7 @@ export type Database = {
         Returns: boolean;
       };
       get_nutrition_insights: {
-        Args: Record<string, never>;
+        Args: { p_today?: string };
         Returns: Json;
       };
     };
