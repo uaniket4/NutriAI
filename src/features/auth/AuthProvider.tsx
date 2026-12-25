@@ -6,6 +6,7 @@ import { AppState } from 'react-native';
 import { useAppStore } from '@/state/app-store';
 import { resetUserDataStores } from '@/state/user-data-reset';
 import { fetchProfile, type UserProfile } from '@/features/profile/profile-service';
+import { clearCachedProfile, loadCachedProfile, saveCachedProfile } from '@/features/profile/profile-cache';
 import { isTransientAuthError, resolveSessionStatus } from '@/features/auth/session-recovery';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { usePremiumStore } from '@/features/premium/premium-store';
@@ -42,10 +43,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
   );
   const [isOffline, setIsOffline] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [cachedProfile, setCachedProfile] = useState<{ userId: string; profile: UserProfile | null } | null>(null);
   const [isProfileLoading, setIsProfileLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
   const profileRequestId = useRef(0);
+  // userId whose profile was fetched fresh this session; used to decide
+  // whether the cached profile may stand in until the fetch completes.
+  const [freshProfileUserId, setFreshProfileUserId] = useState<string | null>(null);
   const lastUserIdRef = useRef<string | null | undefined>(undefined);
   const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recoveryAttempt = useRef(0);
@@ -56,8 +61,24 @@ export function AuthProvider({ children }: PropsWithChildren) {
     sessionStatusRef.current = sessionStatus;
   }, [sessionStatus]);
 
+  // A cached profile for the same user stands in until the authoritative
+  // fetchProfile completes — the app routes immediately instead of waiting
+  // on the splash. freshProfileUserId prevents re-seeding stale data after
+  // a successful fetch (including a legitimate null profile).
+  const effectiveProfile =
+    profile ??
+    (sessionStatus === 'authenticated' &&
+    session?.user.id &&
+    freshProfileUserId !== session.user.id &&
+    cachedProfile?.userId === session.user.id
+      ? cachedProfile.profile
+      : null);
+
   const authLoading = !preferencesHydrated || (isSupabaseConfigured && sessionStatus === 'loading');
-  const profileLoading = authLoading || (sessionStatus === 'authenticated' && isProfileLoading);
+  // A cached profile means we already have something to render — refresh it
+  // in the background instead of blocking the whole app on the splash.
+  const profileLoading =
+    authLoading || (sessionStatus === 'authenticated' && isProfileLoading && !effectiveProfile);
   const sessionRecovering = sessionStatus === 'recovering';
 
   const clearRecoveryTimer = useCallback(() => {
@@ -77,8 +98,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } else if (status === 'unauthenticated') {
       recoveryAttempt.current = 0;
       clearRecoveryTimer();
+      setFreshProfileUserId(null);
       setProfile(null);
+      setCachedProfile(null);
       setError(null);
+      void clearCachedProfile();
       void usePremiumStore.getState().reset();
     }
   }, [clearRecoveryTimer]);
@@ -157,6 +181,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
       if (event === 'SIGNED_IN') {
         profileRequestId.current += 1;
+        setFreshProfileUserId(null);
         setProfile(null);
         setIsProfileLoading(true);
       }
@@ -240,6 +265,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
+  // Load the cached profile once so a returning user's cold start can route
+  // straight to the app instead of waiting on the splash.
+  useEffect(() => {
+    let mounted = true;
+    void loadCachedProfile().then((cached) => {
+      if (mounted) setCachedProfile(cached);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const refreshProfile = useCallback(async () => {
     const requestId = ++profileRequestId.current;
     if (!session) return;
@@ -249,7 +286,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
     try {
       const { profile: nextProfile, preferences } = await fetchProfile(session.user);
       if (requestId !== profileRequestId.current) return;
+      setFreshProfileUserId(session.user.id);
       setProfile(nextProfile);
+      void saveCachedProfile(session.user.id, nextProfile);
       setPreferencesFromServer(preferences.language, preferences.theme);
       setIsProfileLoading(false);
     } catch (profileError) {
@@ -285,7 +324,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     authLoading,
     isOffline,
     sessionRecovering,
-    profile,
+    profile: effectiveProfile,
     profileLoading,
     error,
     refreshProfile,
@@ -295,7 +334,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setRetryVersion((version) => version + 1);
     },
     clearError: () => setError(null),
-  }), [session, sessionStatus, authLoading, isOffline, sessionRecovering, profile, profileLoading, error, refreshProfile]);
+  }), [session, sessionStatus, authLoading, isOffline, sessionRecovering, effectiveProfile, profileLoading, error, refreshProfile]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
