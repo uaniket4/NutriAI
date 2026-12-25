@@ -104,6 +104,7 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
   const [recognizing, setRecognizing] = useState(false);
   const [processingStage, setProcessingStage] = useState(0);
   const [recognitionError, setRecognitionError] = useState<string | null>(null);
+  const [noFoodFound, setNoFoodFound] = useState(false);
   const [items, setItems] = useState<ReviewItemState[]>([]);
   const [searchingItemId, setSearchingItemId] = useState<string | null>(null);
   const [missingFoodQuery, setMissingFoodQuery] = useState('');
@@ -268,6 +269,7 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
     setGroupChoices({});
     setDismissedGroupIds([]);
     setRecognitionError(null);
+    setNoFoodFound(false);
     setPhotoError(null);
   };
 
@@ -277,6 +279,7 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
     setRecognizing(true);
     setProcessingStage(0);
     setRecognitionError(null);
+    setNoFoodFound(false);
     try {
       const response = await recognizeFoods({
         requestId: photo.requestId,
@@ -285,23 +288,33 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
         privacyConsent: consent,
         adultConfirmed,
       });
-      setItems(response.items.map((item) => ({
-        ...item,
-        id: Crypto.randomUUID(),
-        selectedFoodId: null,
-        portionText: initialPortionText(item),
-        confirmedIngredients: [],
-        answers: {},
-        matchQuery: item.candidateName,
-        matchResults: item.catalogueMatches,
-        matchError: false,
-        addedByUser: false,
-      })));
-      setGroupChoices({});
-      setDismissedGroupIds([]);
+      // An empty result means "no food found" — a successful outcome with
+      // its own message, not an error and not an outage.
+      if (response.items.length === 0) {
+        setNoFoodFound(true);
+        setItems([]);
+        setGroupChoices({});
+        setDismissedGroupIds([]);
+      } else {
+        setItems(response.items.map((item) => ({
+          ...item,
+          id: Crypto.randomUUID(),
+          selectedFoodId: null,
+          portionText: initialPortionText(item),
+          confirmedIngredients: [],
+          answers: {},
+          matchQuery: item.candidateName,
+          matchResults: item.catalogueMatches,
+          matchError: false,
+          addedByUser: false,
+        })));
+        setGroupChoices({});
+        setDismissedGroupIds([]);
+      }
     } catch (error) {
       if (error instanceof FoodRecognitionError) {
         if (error.code === 'DAILY_LIMIT') setRecognitionError(messages.dailyLimit);
+        else if (error.code === 'ATTEMPT_LIMIT') setRecognitionError(messages.attemptLimit);
         else if (error.code === 'INVALID_IMAGE') setRecognitionError(messages.imageTooLarge);
         else if (error.code === 'UNAUTHORIZED') setRecognitionError(messages.signInRequired);
         else if (error.code === 'DUPLICATE_REQUEST') setRecognitionError(messages.duplicateRequest);
@@ -535,6 +548,7 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
             </View>
           ) : null}
           {recognitionError ? <AppText size={12} style={{ color: palette.danger }}>{recognitionError}</AppText> : null}
+          {noFoodFound ? <AppText size={12} muted>{messages.noFoodFound}</AppText> : null}
         </>
       ) : null}
 
@@ -801,7 +815,7 @@ export function FoodRecognitionFlow({ language, visible, onUseFood }: Props) {
         </View>
       ) : null}
 
-      {photo && items.length === 0 && !recognizing ? (
+      {photo && items.length === 0 && !recognizing && !noFoodFound ? (
         <AppText size={12} muted>{messages.readyToReview}</AppText>
       ) : null}
       <AppText size={11} muted>{messages.noNutritionFromAi}</AppText>

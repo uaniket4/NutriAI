@@ -4,6 +4,7 @@ import { parseRecognitionApiResponse, type FoodLanguage, type RecognitionApiResp
 import { validateJpegBase64 } from '@/features/food-recognition/image-validation';
 
 export type RecognitionErrorCode =
+  | 'ATTEMPT_LIMIT'
   | 'DAILY_LIMIT'
   | 'DUPLICATE_REQUEST'
   | 'REQUEST_CONFLICT'
@@ -101,7 +102,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function parseErrorCode(value: string): RecognitionErrorCode {
   if (
-    value === 'DAILY_LIMIT'
+    value === 'ATTEMPT_LIMIT'
+    || value === 'DAILY_LIMIT'
     || value === 'DUPLICATE_REQUEST'
     || value === 'REQUEST_CONFLICT'
     || value === 'RECONCILIATION_REQUIRED'

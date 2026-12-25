@@ -5,6 +5,7 @@ import {
   RECOGNITION_OUTPUT_SCHEMA,
   parseRecognitionModelOutput,
   parseRecognitionRequest,
+  stripCodeFences,
   type FoodLanguage,
   type RecognitionItem,
 } from '../../../src/features/food-recognition/recognition-schema.ts';
@@ -27,6 +28,7 @@ const corsHeaders = {
 };
 
 type EdgeErrorCode =
+  | 'ATTEMPT_LIMIT'
   | 'DAILY_LIMIT'
   | 'DUPLICATE_REQUEST'
   | 'INVALID_IMAGE'
@@ -197,7 +199,8 @@ async function identifyFoods(
     let decoded: unknown;
     if (typeof rawOutput === 'string') {
       try {
-        decoded = JSON.parse(rawOutput);
+        // Models sometimes wrap JSON in ```json fences — strip before parse.
+        decoded = JSON.parse(stripCodeFences(rawOutput));
       } catch {
         throw new EdgeRequestError(502, 'PROVIDER_UNAVAILABLE', 'The recognition provider returned malformed data.');
       }
@@ -471,6 +474,10 @@ Deno.serve(async (request: Request) => {
         await trackUsage('rate_limited', 'daily_limit');
         throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used all food recognitions available today.');
       }
+      if (claimStatus === 'attempt_limit') {
+        await trackUsage('rate_limited', 'attempt_limit');
+        throw new EdgeRequestError(429, 'ATTEMPT_LIMIT', 'You have reached today\'s photo attempt limit. Please try again tomorrow.');
+      }
       if (claimStatus === 'duplicate') {
         await trackUsage('duplicate_processing', 'duplicate_request');
         throw new EdgeRequestError(409, 'DUPLICATE_REQUEST', 'This photo request was already submitted. Start a new attempt.');
@@ -483,6 +490,10 @@ Deno.serve(async (request: Request) => {
       if (claim.status === 'limit') {
         await trackUsage('rate_limited', 'daily_limit');
         throw new EdgeRequestError(429, 'DAILY_LIMIT', 'You have used all food recognitions available today.');
+      }
+      if (claim.status === 'attempt_limit') {
+        await trackUsage('rate_limited', 'attempt_limit');
+        throw new EdgeRequestError(429, 'ATTEMPT_LIMIT', 'You have reached today\'s photo attempt limit. Please try again tomorrow.');
       }
       if (claim.status === 'duplicate') {
         await trackUsage('duplicate_processing', 'duplicate_request');
@@ -522,11 +533,23 @@ Deno.serve(async (request: Request) => {
         providerErrorCategory(error),
         error instanceof EdgeRequestError ? error.code : 'unknown_error',
       );
-      if (serviceClient && !useLegacyClaim) {
+      if (serviceClient) {
         await releaseRecognitionClaim(serviceClient, input.requestId, userId);
       }
       throw error;
     }
+    // "No food found" is a legitimate model outcome, not an outage: it does
+    // not consume a scan (the claim is released, refunding request_count)
+    // but the attempt stays counted — every model call counts toward the
+    // daily attempt cap and is never refunded.
+    if (recognizedItems.length === 0) {
+      await trackUsage('completed', 'no_food_found', providerUsage);
+      if (serviceClient) {
+        await releaseRecognitionClaim(serviceClient, input.requestId, userId);
+      }
+      return jsonResponse({ items: [] }, 200);
+    }
+
     let items: Awaited<ReturnType<typeof matchCatalogueCandidates>>;
     try {
       items = await matchCatalogueCandidates(supabase, recognizedItems, input.language);
@@ -535,7 +558,7 @@ Deno.serve(async (request: Request) => {
       // persisted: safe to release the claim so the same requestId can be
       // retried immediately instead of waiting out the stale-claim window.
       await trackUsage('provider_error', 'catalogue_match');
-      if (serviceClient && !useLegacyClaim) {
+      if (serviceClient) {
         await releaseRecognitionClaim(serviceClient, input.requestId, userId);
       }
       throw error;

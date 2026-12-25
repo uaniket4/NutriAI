@@ -15,6 +15,7 @@ import {
   parseRecognitionModelOutput,
   parseRecognitionRequest,
   RecognitionSchemaError,
+  stripCodeFences,
   type RecognitionItem,
 } from '@/features/food-recognition/recognition-schema';
 import { FoodRecognitionError, recognizeFoods } from '@/features/food-recognition/food-recognition-service';
@@ -126,22 +127,52 @@ describe('recognition response schema', () => {
     })[0].portionRange).toBeNull();
   });
 
-  it('rejects malformed, oversized, out-of-range and unexpected model output', () => {
+  it('treats an empty item list as "no food found", not an error', () => {
+    expect(parseRecognitionModelOutput({ items: [] })).toEqual([]);
+    expect(parseRecognitionApiResponse({ items: [] }).items).toEqual([]);
+  });
+
+  it('tolerates extra keys, skips invalid items and caps at 8', () => {
+    // Extra keys at every level are ignored rather than failing the response.
+    const withExtras = {
+      ...validItem,
+      modelMetadata: { foo: 'bar' },
+      ingredientCandidates: [
+        { name: 'Lentils', evidence: 'visually_identified', extra: 1 },
+        { name: 'Ghee', evidence: 'inferred' },
+      ],
+      portionRange: { minGrams: 120, maxGrams: 180, unit: 'g' },
+    };
+    expect(parseRecognitionModelOutput({ items: [withExtras], traceId: 'abc' })[0])
+      .toMatchObject({ candidateName: 'Dal' });
+
+    // One malformed item is skipped; valid siblings survive.
+    const mixed = parseRecognitionModelOutput({
+      items: [validItem, { bogus: true }, { ...validItem, confidence: 2 }],
+    });
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0].candidateName).toBe('Dal');
+
+    // More than 8 items is capped, not rejected.
+    const nine = parseRecognitionModelOutput({
+      items: Array.from({ length: 9 }, (_, i) => ({ ...validItem, candidateName: `Food ${i}` })),
+    });
+    expect(nine).toHaveLength(8);
+  });
+
+  it('rejects malformed, out-of-range and wrong-shaped model output', () => {
     expect(() => parseRecognitionModelOutput(null)).toThrow(RecognitionSchemaError);
-    expect(() => parseRecognitionModelOutput({ items: [] })).toThrow(RecognitionSchemaError);
-    expect(() => parseRecognitionModelOutput({ items: [{ ...validItem, confidence: 1.1 }] }))
-      .toThrow(RecognitionSchemaError);
-    expect(() => parseRecognitionModelOutput({
-      items: [{ ...validItem, portionRange: { minGrams: 300, maxGrams: 100 } }],
-    })).toThrow(RecognitionSchemaError);
-    expect(() => parseRecognitionModelOutput({
-      items: [{ ...validItem, category: 'dessert' }],
-    })).toThrow(RecognitionSchemaError);
-    expect(() => parseRecognitionModelOutput({
-      items: [{ ...validItem, unvalidatedCalories: 500 }],
-    })).toThrow(RecognitionSchemaError);
-    expect(() => parseRecognitionModelOutput({ items: Array.from({ length: 9 }, () => validItem) }))
-      .toThrow(RecognitionSchemaError);
+    expect(() => parseRecognitionModelOutput({ items: 'nope' })).toThrow(RecognitionSchemaError);
+    expect(() => parseRecognitionModelOutput({})).toThrow(RecognitionSchemaError);
+    // A wholly invalid item list degrades to empty, not a thrown error.
+    expect(parseRecognitionModelOutput({ items: [{ bogus: true }] })).toEqual([]);
+  });
+
+  it('strips markdown code fences around JSON output', () => {
+    expect(stripCodeFences('```json\n{"items": []}\n```')).toBe('{"items": []}');
+    expect(stripCodeFences('```\n{"items": []}\n```')).toBe('{"items": []}');
+    expect(stripCodeFences('{"items": []}')).toBe('{"items": []}');
+    expect(stripCodeFences('  {"items": []}  ')).toBe('{"items": []}');
   });
 
   it('requires consent, adult confirmation and a bounded JPEG in backend requests', () => {

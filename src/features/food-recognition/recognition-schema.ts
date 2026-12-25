@@ -79,7 +79,7 @@ export const RECOGNITION_OUTPUT_SCHEMA = {
   properties: {
     items: {
       type: 'array',
-      minItems: 1,
+      minItems: 0,
       maxItems: 8,
       items: {
         type: 'object',
@@ -181,6 +181,14 @@ function assertExactKeys(value: Record<string, unknown>, keys: readonly string[]
   }
 }
 
+// Model output is tolerated loosely: required fields must exist but extra
+// keys the model invents are ignored rather than failing the whole response.
+function assertRequiredKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
+  if (keys.some((key) => !(key in value))) {
+    throw new RecognitionSchemaError(`${label} is missing required fields.`);
+  }
+}
+
 function parseBoundedString(value: unknown, label: string, maximumLength: number): string {
   if (typeof value !== 'string' || value.trim().length === 0 || value.length > maximumLength) {
     throw new RecognitionSchemaError(`${label} must be a non-empty string of at most ${maximumLength} characters.`);
@@ -197,7 +205,7 @@ function parseStringList(value: unknown, label: string, maxItems: number): strin
 
 function parseRecognitionItem(value: unknown): RecognitionItem {
   if (!isRecord(value)) throw new RecognitionSchemaError('Each recognition item must be an object.');
-  assertExactKeys(value, itemKeys, 'Recognition item');
+  assertRequiredKeys(value, itemKeys, 'Recognition item');
 
   const category = value.category;
   const parsedCategory = typeof category === 'string'
@@ -212,7 +220,7 @@ function parseRecognitionItem(value: unknown): RecognitionItem {
   }
   const ingredientCandidates = value.ingredientCandidates.map((entry) => {
     if (!isRecord(entry)) throw new RecognitionSchemaError('Ingredient candidate must be an object.');
-    assertExactKeys(entry, ['name', 'evidence'], 'Ingredient candidate');
+    assertRequiredKeys(entry, ['name', 'evidence'], 'Ingredient candidate');
     if (
       entry.evidence !== 'visually_identified'
       && entry.evidence !== 'inferred'
@@ -241,7 +249,7 @@ function parseRecognitionItem(value: unknown): RecognitionItem {
     if (!isRecord(value.portionRange)) {
       throw new RecognitionSchemaError('Portion range must be an object or null.');
     }
-    assertExactKeys(value.portionRange, ['minGrams', 'maxGrams'], 'Portion range');
+    assertRequiredKeys(value.portionRange, ['minGrams', 'maxGrams'], 'Portion range');
     const minGrams = value.portionRange.minGrams;
     const maxGrams = value.portionRange.maxGrams;
     if (
@@ -283,11 +291,32 @@ function parseRecognitionItem(value: unknown): RecognitionItem {
 
 export function parseRecognitionModelOutput(value: unknown): RecognitionItem[] {
   if (!isRecord(value)) throw new RecognitionSchemaError('Recognition response must be an object.');
-  assertExactKeys(value, responseKeys, 'Recognition response');
-  if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 8) {
-    throw new RecognitionSchemaError('Recognition response must contain between 1 and 8 items.');
+  assertRequiredKeys(value, responseKeys, 'Recognition response');
+  if (!Array.isArray(value.items)) {
+    throw new RecognitionSchemaError('Recognition response items must be an array.');
   }
-  return value.items.map(parseRecognitionItem);
+  // Tolerate model sloppiness: cap at 8 and silently skip items that fail
+  // validation instead of failing the whole plate. An empty result is a
+  // legitimate "no food found" outcome, not an error.
+  const items: RecognitionItem[] = [];
+  for (const entry of value.items.slice(0, 8)) {
+    try {
+      items.push(parseRecognitionItem(entry));
+    } catch {
+      // Invalid item — skip it.
+    }
+  }
+  return items;
+}
+
+/**
+ * Models sometimes wrap JSON in markdown code fences. Strip a single
+ * leading/trailing fence (```json ... ```) before parsing.
+ */
+export function stripCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  const fenceMatch = /^```[a-zA-Z]*\s*\n?([\s\S]*?)\n?```$/.exec(trimmed);
+  return (fenceMatch ? fenceMatch[1] : trimmed).trim();
 }
 
 export function parseRecognitionRequest(value: unknown): RecognitionRequest {
@@ -365,8 +394,8 @@ function parseCatalogueCandidate(value: unknown): CatalogueFoodCandidate {
 
 export function parseRecognitionApiResponse(value: unknown): RecognitionApiResponse {
   if (!isRecord(value)) throw new RecognitionSchemaError('Recognition API response must be an object.');
-  assertExactKeys(value, responseKeys, 'Recognition API response');
-  if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 8) {
+  assertRequiredKeys(value, responseKeys, 'Recognition API response');
+  if (!Array.isArray(value.items) || value.items.length > 8) {
     throw new RecognitionSchemaError('Recognition API response contains an invalid number of items.');
   }
 
