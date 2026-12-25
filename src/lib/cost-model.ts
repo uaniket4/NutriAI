@@ -63,9 +63,9 @@ export const INFRA_ASSUMPTIONS_USD_PER_MONTH = {
 export const MONETIZATION_ASSUMPTIONS = {
   inrPerUsd: 88,
   premiumMonthlyPriceInr: 149,
-  // ₹19 / 2-day intro offer — post-trial billing sequence is UNCONFIRMED;
-  // not modeled as recurring revenue until the business decides what
-  // happens when the trial ends.
+  // ₹19 / 2-day intro phase of the monthly subscription — confirmed to
+  // auto-renew at premiumMonthlyPriceInr. The intro payment itself is not
+  // recurring revenue and is excluded from revenue math.
   introPriceInr: 19,
   paymentFeeRate: 0.02, // ~2% store payment processing assumption
 };

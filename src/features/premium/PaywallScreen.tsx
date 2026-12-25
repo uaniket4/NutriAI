@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Check, Crown, Sparkles, X } from 'lucide-react-native';
@@ -10,13 +10,25 @@ import { getMessages } from '@/i18n/translations';
 import { useAppStore } from '@/state/app-store';
 import { palette } from '@/theme/palette';
 import { useTheme } from '@/theme/use-theme';
-import { annualSavingsPercent, plansFromPackages, TRIAL_OFFER, type Plan, type PlanPeriod } from './purchases-core';
+import { annualSavingsPercent, plansFromPackages, type IntroOffer, type Plan, type PlanPeriod } from './purchases-core';
 import { fetchPlans, isUserCancelledPurchase, purchasePlan, restorePurchases } from './purchases-service';
 import { usePremium, usePremiumStore } from './premium-store';
 
 // TODO(Aniket): replace with real Terms/Privacy URLs before store submission.
 const TERMS_URL = 'https://getnutritone.netlify.app/terms';
 const PRIVACY_URL = 'https://getnutritone.netlify.app/privacy';
+
+type PremiumMessages = ReturnType<typeof getMessages>['premium'];
+
+function introDurationLabel(t: PremiumMessages, intro: IntroOffer): string {
+  const count = intro.periodNumberOfUnits ?? 0;
+  const unit = intro.periodUnit ?? 'day';
+  const unitWord = unit === 'day' ? (count === 1 ? t.introUnitDay : t.introUnitDays)
+    : unit === 'week' ? t.introUnitWeeks
+    : unit === 'month' ? t.introUnitMonths
+    : t.introUnitYears;
+  return `${count} ${unitWord}`;
+}
 
 export function PaywallScreen() {
   const colors = useTheme();
@@ -50,8 +62,19 @@ export function PaywallScreen() {
 
   const selectedPlan = plans.find((plan) => plan.period === selected) ?? plans[0];
   const selectedPackage = packages.find((pkg) => pkg.product.identifier === selectedPlan?.productId);
+  const intro = selectedPlan?.introOffer ?? null;
+  const introDuration = intro ? introDurationLabel(t, intro) : '';
+  const disclosure =
+    selectedPlan?.period === 'monthly' && intro
+      ? t.disclosureMonthly
+          .replace('{intro}', intro.priceString)
+          .replace('{duration}', introDuration)
+          .replace('{price}', `${selectedPlan.priceString}${t.perMonth}`)
+      : selectedPlan
+        ? t.disclosureAnnual.replace('{price}', `${selectedPlan.priceString}${t.perYear}`)
+        : '';
 
-  const subscribe = useCallback(async () => {
+  const subscribe = async () => {
     setMessage(null);
     if (!purchasesAvailable || !selectedPackage) {
       setMessage({ kind: 'info', text: t.devMode });
@@ -67,9 +90,9 @@ export function PaywallScreen() {
     } finally {
       setBusy(null);
     }
-  }, [purchasesAvailable, selectedPackage, setPremiumState, t]);
+  };
 
-  const restore = useCallback(async () => {
+  const restore = async () => {
     setMessage(null);
     if (!purchasesAvailable) {
       setMessage({ kind: 'info', text: t.devMode });
@@ -85,7 +108,7 @@ export function PaywallScreen() {
     } finally {
       setBusy(null);
     }
-  }, [purchasesAvailable, setPremiumState, t]);
+  };
 
   return (
     <Screen bottomInset>
@@ -121,16 +144,6 @@ export function PaywallScreen() {
         </Card>
       ) : (
         <>
-          <Card style={[styles.trialCard, { backgroundColor: colors.accentSoft, borderColor: colors.accent }]}>
-            <View style={styles.trialRow}>
-              <View style={styles.trialText}>
-                <Eyebrow>{t.trialBadge}</Eyebrow>
-                <AppText size={20} weight="bold">{TRIAL_OFFER.priceString} · {t.trialDuration}</AppText>
-                <AppText size={12} muted>{t.trialCaption}</AppText>
-              </View>
-              <Sparkles size={22} color={colors.accent} />
-            </View>
-          </Card>
           <View style={styles.plans}>
             {plans.map((plan) => {
               const isSelected = plan.period === selected;
@@ -152,11 +165,28 @@ export function PaywallScreen() {
                       </AppText>
                     </View>
                   ) : null}
+                  {plan.period === 'monthly' && plan.introOffer ? (
+                    <View style={[styles.planBadge, { backgroundColor: palette.leaf }]}>
+                      <AppText size={10.5} weight="bold" style={{ color: palette.cream }}>{t.introBadge}</AppText>
+                    </View>
+                  ) : null}
                   <Eyebrow>{plan.period === 'monthly' ? t.monthly : t.annual}</Eyebrow>
-                  <View style={styles.priceRow}>
-                    <AppText size={27} weight="bold">{plan.priceString}</AppText>
-                    <AppText size={12.5} muted>{plan.period === 'monthly' ? t.perMonth : t.perYear}</AppText>
-                  </View>
+                  {plan.period === 'monthly' && plan.introOffer ? (
+                    <>
+                      <View style={styles.priceRow}>
+                        <AppText size={27} weight="bold">{plan.introOffer.priceString}</AppText>
+                        <AppText size={12.5} muted>{t.introToday}</AppText>
+                      </View>
+                      <AppText size={12} muted style={styles.introThen}>
+                        {t.introThen.replace('{price}', `${plan.priceString}${t.perMonth}`)}
+                      </AppText>
+                    </>
+                  ) : (
+                    <View style={styles.priceRow}>
+                      <AppText size={27} weight="bold">{plan.priceString}</AppText>
+                      <AppText size={12.5} muted>{plan.period === 'monthly' ? t.perMonth : t.perYear}</AppText>
+                    </View>
+                  )}
                   <View style={[styles.radio, { borderColor: isSelected ? colors.secondary : colors.border, backgroundColor: isSelected ? colors.secondary : 'transparent' }]}>
                     {isSelected ? <Check size={12} color={palette.white} strokeWidth={3.5} /> : null}
                   </View>
@@ -167,7 +197,11 @@ export function PaywallScreen() {
           {loadingPlans ? <ActivityIndicator color={colors.secondary} style={styles.loader} /> : null}
           {!purchasesAvailable ? <AppText size={12} muted style={styles.devNote}>{t.devMode}</AppText> : null}
           <Button
-            title={busy === 'purchase' ? t.processing : `${t.subscribe} · ${selectedPlan?.priceString ?? ''}${selected === 'monthly' ? t.perMonth : t.perYear}`}
+            title={
+              busy === 'purchase'
+                ? t.processing
+                : `${t.subscribe} · ${selected === 'monthly' && intro ? intro.priceString : `${selectedPlan?.priceString ?? ''}${selected === 'monthly' ? t.perMonth : t.perYear}`}`
+            }
             variant="spice"
             icon={Crown}
             disabled={busy !== null}
@@ -184,7 +218,7 @@ export function PaywallScreen() {
         </Card>
       ) : null}
 
-      <AppText size={11.5} muted style={styles.legal}>{t.autoRenew}</AppText>
+      <AppText size={11.5} muted style={styles.legal}>{isPremium ? t.autoRenew : disclosure || t.autoRenew}</AppText>
       <View style={styles.links}>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)} hitSlop={8}><AppText size={12.5} weight="semibold" muted>{t.terms}</AppText></Pressable>
         <AppText size={12.5} muted>·</AppText>
@@ -207,9 +241,7 @@ const styles = StyleSheet.create({
   benefitText: { flex: 1, lineHeight: 19 },
   activeCard: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 16 },
   activeText: { flex: 1, gap: 3 },
-  trialCard: { borderWidth: 1, marginBottom: 14, padding: 16 },
-  trialRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  trialText: { flex: 1, gap: 4 },
+  introThen: { lineHeight: 17 },
   plans: { flexDirection: 'row', gap: 12, marginBottom: 14 },
   plan: { flex: 1, borderRadius: 22, padding: 17, gap: 8, minHeight: 128 },
   planBadge: { position: 'absolute', top: -10, right: 12, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },

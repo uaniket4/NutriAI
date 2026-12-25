@@ -12,16 +12,52 @@ export const PRODUCT_IDS = {
 
 export type PlanPeriod = 'monthly' | 'annual';
 
+/**
+ * An introductory pricing PHASE of a subscription — e.g. ₹19 for 2 days,
+ * then the regular ₹149/month. This is never a standalone product.
+ */
+export type IntroOffer = {
+  priceString: string;
+  price: number | null;
+  currencyCode: string | null;
+  /** Length of the intro period, e.g. 2. */
+  periodNumberOfUnits: number | null;
+  /** Unit of the intro period: 'day' | 'week' | 'month' | 'year'. */
+  periodUnit: 'day' | 'week' | 'month' | 'year' | null;
+  /** True when the intro price repeats for several periods (pay-as-you-go
+   *  style); false for a single upfront payment covering the period. */
+  recurring: boolean;
+};
+
+/**
+ * Confirmed intro offer on the MONTHLY plan: ₹19 for 2 days, then
+ * ₹149/month automatic renewal. Used as the display fallback until store
+ * pricing loads, and as the expected shape when parsing store products.
+ */
+export const INTRO_OFFER_FALLBACK: IntroOffer = {
+  priceString: '₹19',
+  price: 19,
+  currencyCode: 'INR',
+  periodNumberOfUnits: 2,
+  periodUnit: 'day',
+  recurring: false,
+};
+
 export type Plan = {
   period: PlanPeriod;
   productId: string;
-  /** Localised price string from the store, e.g. "₹149.00". */
+  /** Regular recurring price string from the store, e.g. "₹149.00". */
   priceString: string;
-  /** Numeric price in the store currency, when known. */
+  /** Numeric recurring price in the store currency, when known. */
   price: number | null;
   currencyCode: string | null;
   /** True when this is a placeholder shown before store products load. */
   isFallback: boolean;
+  /** Introductory phase (monthly only). Null for annual — the ₹19 offer
+   *  must never attach to the annual plan. */
+  introOffer: IntroOffer | null;
+  /** True when introOffer is the confirmed fallback, not store data. */
+  introOfferIsFallback: boolean;
 };
 
 /**
@@ -30,37 +66,27 @@ export type Plan = {
  * Confirmed pricing: ₹149/month, ₹999/year.
  */
 export const FALLBACK_PLANS: Plan[] = [
-  { period: 'monthly', productId: PRODUCT_IDS.monthly, priceString: '₹149', price: 149, currencyCode: 'INR', isFallback: true },
-  { period: 'annual', productId: PRODUCT_IDS.annual, priceString: '₹999', price: 999, currencyCode: 'INR', isFallback: true },
+  {
+    period: 'monthly',
+    productId: PRODUCT_IDS.monthly,
+    priceString: '₹149',
+    price: 149,
+    currencyCode: 'INR',
+    isFallback: true,
+    introOffer: INTRO_OFFER_FALLBACK,
+    introOfferIsFallback: true,
+  },
+  {
+    period: 'annual',
+    productId: PRODUCT_IDS.annual,
+    priceString: '₹999',
+    price: 999,
+    currencyCode: 'INR',
+    isFallback: true,
+    introOffer: null,
+    introOfferIsFallback: false,
+  },
 ];
-
-export type TrialOffer = {
-  priceString: string;
-  price: number | null;
-  currencyCode: string | null;
-  durationDays: number;
-  /**
-   * RevenueCat product id for the intro offer.
-   * NULL until the post-trial billing sequence is confirmed by the
-   * business — do NOT invent a product id or wire a purchase flow for
-   * this offer until then. See docs/payments-setup.md.
-   */
-  productId: string | null;
-};
-
-/**
- * INTERNAL PLACEHOLDER — ₹19 for 2 days. The relationship between this
- * intro offer and the recurring plans (auto-renew into monthly? annual?
- * standalone purchase? user chooses after?) is NOT confirmed. The paywall
- * presents it as information only; no purchase path exists for it yet.
- */
-export const TRIAL_OFFER: TrialOffer = {
-  priceString: '₹19',
-  price: 19,
-  currencyCode: 'INR',
-  durationDays: 2,
-  productId: null,
-};
 
 /** Minimal shape of RevenueCat CustomerInfo we depend on. */
 export type CustomerInfoLike = {
@@ -78,6 +104,29 @@ export function premiumExpiresAt(info: CustomerInfoLike): string | null {
   return info?.entitlements?.active?.[PREMIUM_ENTITLEMENT]?.expirationDate ?? null;
 }
 
+/** Minimal shape of a RevenueCat intro price we depend on. */
+export type IntroPriceLike = {
+  price?: number;
+  priceString?: string;
+  periodUnit?: string;
+  periodNumberOfUnits?: number;
+};
+
+/** Minimal shape of a Google Play pricing phase we depend on. */
+export type PricingPhaseLike = {
+  offerPaymentMode?: string | null;
+  recurrenceMode?: string | number | null;
+  billingCycleCount?: number | null;
+  billingPeriod?: { unit?: string; value?: number } | null;
+  price?: { formatted?: string; amountMicros?: number; currencyCode?: string } | null;
+};
+
+/** Minimal shape of a Google Play subscription option we depend on. */
+export type SubscriptionOptionLike = {
+  isBasePlan?: boolean;
+  pricingPhases?: PricingPhaseLike[];
+};
+
 /** Minimal shape of a RevenueCat package we depend on. */
 export type PackageLike = {
   identifier: string;
@@ -87,6 +136,9 @@ export type PackageLike = {
     priceString: string;
     price?: number;
     currencyCode?: string;
+    introPrice?: IntroPriceLike | null;
+    subscriptionOptions?: SubscriptionOptionLike[] | null;
+    defaultOption?: SubscriptionOptionLike | null;
   };
 };
 
@@ -97,15 +149,77 @@ export function periodForPackage(pkg: PackageLike): PlanPeriod | null {
   return null;
 }
 
+const PERIOD_UNITS = new Set(['day', 'week', 'month', 'year']);
+
+function toPeriodUnit(unit: string | null | undefined): IntroOffer['periodUnit'] {
+  const normalized = (unit ?? '').toLowerCase();
+  return PERIOD_UNITS.has(normalized) ? (normalized as IntroOffer['periodUnit']) : null;
+}
+
+/**
+ * Extract the introductory phase from a store product.
+ * Sources, in order:
+ *  1. `product.introPrice` — populated by RevenueCat for intro offers
+ *     (StoreKit introductory offers; Play offer phases surfaced by RC).
+ *  2. Google Play `subscriptionOptions`/`defaultOption` pricing phases —
+ *     a leading SINGLE_PAYMENT / NON_RECURRING / FINITE_RECURRING phase
+ *     cheaper than the recurring price is an intro phase.
+ * Returns null when the product has no intro phase (e.g. annual).
+ */
+export function introOfferFromProduct(product: PackageLike['product']): IntroOffer | null {
+  const intro = product.introPrice;
+  if (intro?.priceString) {
+    return {
+      priceString: intro.priceString,
+      price: typeof intro.price === 'number' ? intro.price : null,
+      currencyCode: null,
+      periodNumberOfUnits: typeof intro.periodNumberOfUnits === 'number' ? intro.periodNumberOfUnits : null,
+      periodUnit: toPeriodUnit(intro.periodUnit),
+      recurring: false,
+    };
+  }
+
+  const options = [...(product.subscriptionOptions ?? []), ...(product.defaultOption ? [product.defaultOption] : [])];
+  for (const option of options) {
+    if (option.isBasePlan) continue;
+    const phase = option.pricingPhases?.[0];
+    if (!phase?.price?.formatted) continue;
+    const isIntroPhase =
+      phase.offerPaymentMode === 'SINGLE_PAYMENT' ||
+      phase.offerPaymentMode === 'DISCOUNTED_RECURRING_PAYMENT' ||
+      phase.recurrenceMode === 'NON_RECURRING' ||
+      phase.recurrenceMode === 3 ||
+      phase.recurrenceMode === 'FINITE_RECURRING' ||
+      phase.recurrenceMode === 2;
+    if (!isIntroPhase) continue;
+    const recurring =
+      phase.offerPaymentMode === 'DISCOUNTED_RECURRING_PAYMENT' ||
+      phase.recurrenceMode === 'FINITE_RECURRING' ||
+      phase.recurrenceMode === 2;
+    const micros = phase.price.amountMicros;
+    return {
+      priceString: phase.price.formatted,
+      price: typeof micros === 'number' ? micros / 1_000_000 : null,
+      currencyCode: phase.price.currencyCode ?? null,
+      periodNumberOfUnits: phase.billingPeriod?.value ?? null,
+      periodUnit: toPeriodUnit(phase.billingPeriod?.unit),
+      recurring,
+    };
+  }
+  return null;
+}
+
 /**
  * Map store packages to display plans, filling any missing period with the
  * fallback placeholder so the paywall always renders both options.
+ * The intro offer attaches to monthly only — never to annual.
  */
 export function plansFromPackages(packages: PackageLike[] | null | undefined): Plan[] {
   const byPeriod = new Map<PlanPeriod, Plan>();
   for (const pkg of packages ?? []) {
     const period = periodForPackage(pkg);
     if (!period || byPeriod.has(period)) continue;
+    const storeIntro = period === 'monthly' ? introOfferFromProduct(pkg.product) : null;
     byPeriod.set(period, {
       period,
       productId: pkg.product.identifier,
@@ -113,6 +227,11 @@ export function plansFromPackages(packages: PackageLike[] | null | undefined): P
       price: typeof pkg.product.price === 'number' ? pkg.product.price : null,
       currencyCode: pkg.product.currencyCode ?? null,
       isFallback: false,
+      // Only real store intro phases attach to store-loaded plans — never
+      // fabricate a ₹19 offer the store can't deliver. The confirmed
+      // fallback intro lives on FALLBACK_PLANS (dev/unconfigured mode).
+      introOffer: period === 'monthly' ? storeIntro : null,
+      introOfferIsFallback: false,
     });
   }
   return FALLBACK_PLANS.map((fallback) => byPeriod.get(fallback.period) ?? fallback);

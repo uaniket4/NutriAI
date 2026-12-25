@@ -5,9 +5,10 @@ import {
   availabilityFor,
   FALLBACK_PLANS,
   hasPremiumEntitlement,
+  INTRO_OFFER_FALLBACK,
+  introOfferFromProduct,
   plansFromPackages,
   premiumExpiresAt,
-  TRIAL_OFFER,
 } from '../src/features/premium/purchases-core';
 
 describe('entitlement parsing', () => {
@@ -63,22 +64,68 @@ describe('confirmed pricing', () => {
     ]);
   });
 
-  it('trial offer is ₹19 for 2 days with no store product until billing is confirmed', () => {
-    expect(TRIAL_OFFER).toMatchObject({
+  it('confirmed intro offer is ₹19 for 2 days on the monthly plan only', () => {
+    expect(INTRO_OFFER_FALLBACK).toMatchObject({
       priceString: '₹19',
       price: 19,
       currencyCode: 'INR',
-      durationDays: 2,
-      productId: null,
+      periodNumberOfUnits: 2,
+      periodUnit: 'day',
+      recurring: false,
     });
+    const plans = plansFromPackages(null);
+    expect(plans[0].introOffer).toEqual(INTRO_OFFER_FALLBACK);
+    expect(plans[0].introOfferIsFallback).toBe(true);
+    expect(plans[1].introOffer).toBeNull();
   });
 
-  it('store packages never produce a trial plan', () => {
+  it('never attaches an intro offer to the annual plan', () => {
     const plans = plansFromPackages([
       { identifier: '$rc_monthly', packageType: 'MONTHLY', product: { identifier: 'nutritone_premium_monthly', priceString: '₹149', price: 149 } },
-      { identifier: '$rc_annual', packageType: 'ANNUAL', product: { identifier: 'nutritone_premium_annual', priceString: '₹999', price: 999 } },
+      { identifier: '$rc_annual', packageType: 'ANNUAL', product: { identifier: 'nutritone_premium_annual', priceString: '₹999', price: 999, introPrice: { priceString: '₹19', price: 19, periodUnit: 'DAY', periodNumberOfUnits: 2 } } },
     ]);
-    expect(plans.map((plan) => plan.period)).toEqual(['monthly', 'annual']);
+    expect(plans[1].introOffer).toBeNull();
+    expect(plans[1].introOfferIsFallback).toBe(false);
+  });
+
+  it('reads the intro phase from product.introPrice', () => {
+    const intro = introOfferFromProduct({
+      identifier: 'nutritone_premium_monthly',
+      priceString: '₹149.00',
+      introPrice: { priceString: '₹19.00', price: 19, periodUnit: 'DAY', periodNumberOfUnits: 2 },
+    });
+    expect(intro).toMatchObject({ priceString: '₹19.00', price: 19, periodUnit: 'day', periodNumberOfUnits: 2 });
+  });
+
+  it('reads a single-payment intro phase from Google Play subscription options', () => {
+    const intro = introOfferFromProduct({
+      identifier: 'nutritone_premium_monthly',
+      priceString: '₹149.00',
+      subscriptionOptions: [
+        { isBasePlan: true, pricingPhases: [{ offerPaymentMode: null, recurrenceMode: 'INFINITE_RECURRING', price: { formatted: '₹149.00', amountMicros: 149000000 } }] },
+        {
+          isBasePlan: false,
+          pricingPhases: [
+            { offerPaymentMode: 'SINGLE_PAYMENT', recurrenceMode: 'NON_RECURRING', billingPeriod: { unit: 'DAY', value: 2 }, price: { formatted: '₹19.00', amountMicros: 19000000, currencyCode: 'INR' } },
+            { offerPaymentMode: null, recurrenceMode: 'INFINITE_RECURRING', billingPeriod: { unit: 'MONTH', value: 1 }, price: { formatted: '₹149.00', amountMicros: 149000000 } },
+          ],
+        },
+      ],
+    });
+    expect(intro).toMatchObject({ priceString: '₹19.00', price: 19, periodUnit: 'day', periodNumberOfUnits: 2, recurring: false });
+  });
+
+  it('returns null intro when the product has no intro phase', () => {
+    expect(introOfferFromProduct({ identifier: 'x', priceString: '₹999' })).toBeNull();
+  });
+
+  it('annual savings compare annual vs 12x monthly, never vs the ₹19 intro', () => {
+    const plans = plansFromPackages(null);
+    expect(annualSavingsPercent(plans)).toBe(44);
+    // Even if the intro price leaked into monthly.price it must not —
+    // monthly.price is the recurring ₹149.
+    expect(plans[0].price).toBe(149);
+    expect(plans[0].introOffer?.price).toBe(19);
   });
 });
 
